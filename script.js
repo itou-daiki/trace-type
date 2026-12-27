@@ -1,20 +1,4 @@
-// ---- グローバル変数 ---- //
-let practiceText = "";      // 練習テキスト（プレーンテキスト）
-let userInput = "";         // ユーザーの入力履歴
-let composingText = "";     // IME入力中の未確定文字列
-let startTime = null;       // 開始時刻（Date オブジェクト）
-let timerInterval = null;   // タイマー更新用 interval ID
-let isComposing = false;    // IME変換中かどうかのフラグ
-let mouseClickCount = 0;    // マウスクリック回数
-let lockedLength = 0;       // ロックされた文字数（正しく入力完了した文字数）
-let totalKeystrokes = 0;    // 総キーストローク数
-let errorCount = 0;         // エラー回数
-let soundEnabled = true;    // サウンド有効フラグ
-
-// Input Guide Elements
-let guideNextCharElement = null;
-let guideCharWidthElement = null;
-let guideKeyHintElement = null;
+'use strict';
 
 // ---- JIS配列キーマッピング ---- //
 const jisKeyMap = {
@@ -99,1133 +83,331 @@ const jisKeyMap = {
 
 
   // 日本語の句読点
-  '、': ['、'], '。': ['。'], '，': ['，'], '．': ['．'], '「': ['「'], '」': ['」'], '『': ['『'], '』': ['』'],
+  '、': [','], '。': ['.'], '，': ['，'], '．': ['．'], '「': ['「'], '」': ['」'], '『': ['『'], '』': ['』'],
   '（': ['（'], '）': ['）'], '【': ['【'], '】': ['】'], '〈': ['〈'], '〉': ['〉'],
   '《': ['《'], '》': ['》'], '〔': ['〔'], '〕': ['〕'], '［': ['［'], '］': ['］'],
   '｛': ['｛'], '｝': ['｝'], '〜': ['〜'], '・': ['・'], '…': ['…'], '‥': ['‥'],
-  '！': ['！'], '？': ['！'], '：': ['：'], '；': ['；'], 'ー': ['ー'],
+  '！': ['Shift', '1'], '？': ['Shift', '/'], '：': ['：'], '；': ['；'], 'ー': ['-'],
   '○': ['○'], '△': ['△']
 };
 
-// DOM 要素を取得
-// DOM 要素 (初期化時に設定)
-let fileSelect = null;
-let startBtn = null;
-let typingContainer = null;
-let textInput = null;
-let timerSpan = null;
-let mouseClicksSpan = null;
-let inputCharsSpan = null;
-let scoreArea = null;
-let retryBtn = null;
 
-let progressSection = null;
-let progressBar = null;
-let progressText = null;
-let realTimeWpmSpan = null;
-let darkModeToggle = null;
-let themeIcon = null;
-// No separate IME composition display needed as it is inline
-let imeCompositionDisplay = null; // Defined for compatibility if needed
-// No separate IME composition display needed as it is inline
-// const imeCompositionDisplay = document.getElementById("ime-composition-display");
+const byId = id => document.getElementById(id);
+const fileSelect = byId('file-select');
+const field = byId('text-input');
+const sample = byId('typing-container');
+const score = byId('score-area');
+let session = null;
+let intervalId;
+let composing = false;
+let audioContext;
 
-// ---- DOM要素初期化 ---- //
-function initializeDOM() {
-  fileSelect = document.getElementById("file-select");
-  startBtn = document.getElementById("start-btn");
-  typingContainer = document.getElementById("typing-container");
-  textInput = document.getElementById("text-input");
-  timerSpan = document.getElementById("timer");
-  mouseClicksSpan = document.getElementById("mouse-clicks");
-  inputCharsSpan = document.getElementById("input-chars");
-  scoreArea = document.getElementById("score-area");
-  retryBtn = document.getElementById("retry-btn");
-  progressSection = document.getElementById("progress-section");
-  progressBar = document.getElementById("progress-bar");
-  progressText = document.getElementById("progress-text");
-  realTimeWpmSpan = document.getElementById("real-time-wpm");
-  darkModeToggle = document.getElementById("dark-mode-toggle");
-  themeIcon = document.getElementById("theme-icon");
-  imeCompositionDisplay = null; // No longer used
-
-  // Input Guide Elements
-  guideNextCharElement = document.getElementById("guide-next-char");
-  guideCharWidthElement = document.getElementById("guide-char-width");
-  guideKeyHintElement = document.getElementById("guide-key-hint");
-}
-
-// ---- イベントリスナー設定 ---- //
-function setupEventListeners() {
-  // スタートボタン
-  if (startBtn) {
-    startBtn.addEventListener("click", () => {
-      const selectedFile = fileSelect.value;
-      if (!selectedFile) {
-        alert("練習ファイルを選択してください。");
-        return;
-      }
-      fetchPracticeText(selectedFile);
-    });
-  }
-
-  // リトライボタン
-  if (retryBtn) {
-    retryBtn.addEventListener("click", () => {
-      if (practiceText) {
-        resetTypingArea();
-        renderDisplay();
-        activateTyping();
-      }
-    });
-  }
-
-  // グローバルキーボードショートカット
-  document.addEventListener("keydown", function (e) {
-    // ESCキーでリセット
-    if (e.key === "Escape" && practiceText) {
-      resetTypingArea();
-      renderDisplay();
-      activateTyping();
-    }
-
-    // F5キーでリロード（デフォルト動作を禁止してリセット）
-    if (e.key === "F5" && practiceText) {
-      e.preventDefault();
-      resetTypingArea();
-      renderDisplay();
-      activateTyping();
-    }
-  });
-}
-
-// ---- リアルタイムWPM更新 ---- //
-function updateRealTimeWPM(elapsedSeconds) {
-  if (elapsedSeconds > 0 && lockedLength > 0) {
-    const wpm = Math.round((lockedLength / 5) / (elapsedSeconds / 60));
-    if (realTimeWpmSpan) {
-      realTimeWpmSpan.textContent = wpm;
-    }
-  }
-}
-
-// ---- 進捗バー更新 ---- //
-function updateProgressBar() {
-  if (practiceText && progressBar && progressText) {
-    const progress = (userInput.length / practiceText.length) * 100;
-    progressBar.style.width = progress + "%";
-    progressText.textContent = Math.round(progress) + "%";
-  }
-}
-
-// ===== 初期化処理 ===== //
-window.addEventListener("DOMContentLoaded", () => {
+async function loadChoices() {
+  fileSelect.disabled = true;
+  byId('reload-btn').hidden = true;
+  byId('load-error').hidden = true;
+  byId('load-status').textContent = '教材を読み込んでいます…';
   try {
-    console.log("🚀 Trace Type アプリケーションを初期化中...");
-
-    // DOM要素を初期化
-    initializeDOM();
-
-    // DOM要素の存在確認 (initializeDOM内で取得失敗していないか)
-    const requiredElements = [
-      fileSelect, startBtn, typingContainer,
-      textInput, timerSpan, mouseClicksSpan,
-      inputCharsSpan
-    ];
-
-    if (requiredElements.some(el => !el)) {
-      console.error('必要なDOM要素が見つかりません');
-      // どの要素がないか特定
-      if (!fileSelect) console.error('Missing: file-select');
-      if (!startBtn) console.error('Missing: start-btn');
-      if (!typingContainer) console.error('Missing: typing-container');
-      if (!textInput) console.error('Missing: text-input');
-      if (!timerSpan) console.error('Missing: timer');
-      if (!mouseClicksSpan) console.error('Missing: mouse-clicks');
-      if (!inputCharsSpan) console.error('Missing: input-chars');
-
-      alert('アプリケーションの初期化に失敗しました。ページをリロードしてください。');
-      return;
+    const response = await fetch('Practice/files.json');
+    if (!response.ok) throw new Error();
+    const files = await response.json();
+    const choices = files.filter(name => typeof name === 'string' && /^[^/\\]+\.md$/.test(name));
+    if (!choices.length) throw new Error();
+    fileSelect.length = 1;
+    for (const name of choices) {
+      const title = name.replace(/\.md$/, '').replace(/^(\d+)_/, '$1　');
+      fileSelect.add(new Option(title, name));
     }
+    fileSelect.disabled = false;
+  } catch {
+    showError('教材の一覧を読み込めません。接続を確認して再読み込みしてください。');
+    byId('reload-btn').hidden = false;
+  } finally {
+    byId('load-status').textContent = '';
+  }
+}
 
-    setupEventListeners();
-    loadFileList();
-    disablePasteAndDrop();
-    setupMouseClickTracking();
-    initializeDarkMode();
-    initializeLowResolutionLayout();
-    setupErrorHandling();
+function showError(message) {
+  byId('load-error').textContent = message;
+  byId('load-error').hidden = false;
+}
 
-    console.log("✅ 初期化が完了しました");
-  } catch (error) {
-    console.error('初期化エラー:', error);
-    alert('アプリケーションの初期化中にエラーが発生しました。ページをリロードしてください。');
+async function loadPractice() {
+  if (!fileSelect.value || fileSelect.disabled) return;
+  fileSelect.disabled = true;
+  byId('start-btn').disabled = true;
+  byId('load-error').hidden = true;
+  byId('load-status').textContent = '見本を読み込んでいます…';
+  try {
+    const response = await fetch('Practice/' + encodeURIComponent(fileSelect.value));
+    if (!response.ok) throw new Error();
+    // 行頭の全角空白は教材の一部。末尾の空行だけ取り除く。
+    const source = (await response.text()).replace(/\r\n?/g, '\n').replace(/\n+$/, '').normalize('NFC');
+    if (!source.trim()) throw new Error();
+    start(Array.from(source));
+  } catch {
+    showError('この教材を読み込めませんでした。「スタート」で再試行するか、別の教材を選んでください。');
+  } finally {
+    byId('load-status').textContent = '';
+    fileSelect.disabled = false;
+    byId('start-btn').disabled = !fileSelect.value;
+  }
+}
+
+function start(text) {
+  clearInterval(intervalId);
+  composing = false;
+  byId('ime-indicator').hidden = true;
+  byId('chooser').hidden = true;
+  byId('instructions').hidden = true;
+  byId('session').hidden = false;
+  byId('session-title').textContent = fileSelect.selectedOptions[0].text;
+  byId('restart-btn').hidden = false;
+  score.hidden = true;
+  field.value = '';
+  field.disabled = false;
+  byId('mouse-clicks').textContent = '0';
+
+  // 見本は練習ごとに一度だけ生成し、入力が変わった箇所だけを塗り直す。
+  const nodes = text.map(char => {
+    const span = document.createElement('span');
+    span.textContent = char === '\n' ? '↵\n' : char;
+    if (char === '\n') span.classList.add('return-mark');
+    return span;
+  });
+  sample.replaceChildren(...nodes);
+  sample.scrollTop = 0;
+  session = { text, nodes, typed: [], locked: 0, errors: 0, clicks: 0, done: false };
+  updateDisplay(0, 0);
+  field.focus({ preventScroll: true });
+  byId('session-title').scrollIntoView({ block: 'nearest' });
+  if (field.getBoundingClientRect().bottom > innerHeight) field.scrollIntoView({ block: 'nearest' });
+  session.started = performance.now();
+  updateTimer(0);
+  intervalId = setInterval(() => updateTimer((performance.now() - session.started) / 1000), 100);
+}
+
+function changePractice() {
+  clearInterval(intervalId);
+  session = null;
+  composing = false;
+  field.disabled = true;
+  field.value = '';
+  sample.replaceChildren();
+  byId('session').hidden = true;
+  byId('chooser').hidden = false;
+  byId('instructions').hidden = false;
+  fileSelect.focus();
+}
+
+function updateDisplay(from, oldLength) {
+  const { text, typed, locked, nodes } = session;
+  const end = Math.min(nodes.length - 1, Math.max(typed.length, oldLength));
+  for (let i = from; i <= end; i++) {
+    const node = nodes[i];
+    node.classList.toggle('typed-correct', i < typed.length && typed[i] === text[i]);
+    node.classList.toggle('typed-incorrect', i < typed.length && typed[i] !== text[i]);
+    node.classList.toggle('current-char', i === locked && i === typed.length);
+  }
+  const target = nodes[locked] || nodes.at(-1);
+  if (target) {
+    // ページ全体を動かさず、見本の中だけをスクロールする。
+    const top = target.offsetTop;
+    if (top < sample.scrollTop || top + target.offsetHeight > sample.scrollTop + sample.clientHeight - 10) {
+      sample.scrollTop = Math.max(0, top - sample.clientHeight / 3);
+    }
+  }
+  const percent = locked === text.length ? 100 : Math.min(99, Math.round(locked / text.length * 100));
+  byId('progress-bar').style.width = percent + '%';
+  byId('progress-track').setAttribute('aria-valuenow', String(percent));
+  byId('progress-text').textContent = percent + '%';
+  byId('counts').textContent = locked + ' / ' + text.length + ' 字が一致';
+  byId('input-chars').textContent = typed.length;
+  updateGuide();
+}
+
+function updateGuide() {
+  const { text, typed, locked } = session;
+  const char = text[locked];
+  const mistake = typed.length > locked;
+  const hint = byId('guide-key-hint');
+  hint.replaceChildren();
+  byId('input-guide').classList.toggle('error', mistake);
+  byId('guide-label').textContent = !char ? '入力完了' : mistake ? '直す文字' : '次の文字';
+  const blank = { '\n': '↵', ' ': '空白', '　': '空白', '\t': 'Tab' };
+  byId('guide-next-char').textContent = char ? blank[char] || char : '';
+  byId('guide-char-width').textContent = !char || char === '\n' || char === '\t' ? '' :
+    /^[\x00-\x7f\uff61-\uff9f]$/.test(char) ? '半角' : '全角';
+  if (!char) return;
+  const keyChar = char === '　' ? char : char.normalize('NFKC');
+  const keys = mistake ? ['Backspace'] : jisKeyMap[keyChar] || jisKeyMap[char];
+  if (!keys) {
+    hint.textContent = '読みを入力して変換';
+    return;
+  }
+  keys.forEach((key, i) => {
+    if (i && keys[0] === 'Shift') hint.append(' + ');
+    const kbd = document.createElement('kbd');
+    kbd.textContent = key;
+    hint.append(kbd);
+  });
+  if (mistake) hint.append(' で消して入力し直します');
+}
+
+function onInput(event) {
+  if (!session || session.done || composing || event?.isComposing) return;
+  const { typed, text, locked } = session;
+  const next = Array.from(field.value.normalize('NFC')).slice(0, text.length);
+  const normalized = next.join('');
+  if (field.value !== normalized) field.value = normalized;
+
+  // 範囲選択やモバイル操作でも、先頭から一致済みの文字列は変更させない。
+  let first = 0;
+  while (first < typed.length && typed[first] === next[first]) first++;
+  if (first < locked) {
+    field.value = typed.join('');
+    field.setSelectionRange(field.value.length, field.value.length);
+    return;
+  }
+  if (first === typed.length && typed.length === next.length) return;
+
+  // 未確定の変換候補や、編集で動いただけの末尾は新しい誤入力に含めない。
+  let suffix = 0;
+  while (suffix < Math.min(typed.length, next.length) - first &&
+         typed[typed.length - 1 - suffix] === next[next.length - 1 - suffix]) suffix++;
+  const inserted = next.slice(first, next.length - suffix);
+  const errors = inserted.filter((char, i) => char !== text[first + i]).length;
+  session.errors += errors;
+  session.typed = next;
+  while (session.locked < next.length && next[session.locked] === text[session.locked]) session.locked++;
+  updateDisplay(locked, typed.length);
+  if (session.locked === text.length) finish();
+  if (inserted.length) {
+    try { playTone(errors > 0); } catch { /* 音が使えなくても練習は続ける */ }
+  }
+}
+
+function updateTimer(seconds) {
+  byId('timer').textContent = seconds.toFixed(2);
+  byId('real-time-wpm').textContent = seconds ? Math.round(session.locked * 12 / seconds) : 0;
+}
+
+function finish() {
+  session.done = true;
+  clearInterval(intervalId);
+  const seconds = Math.max(0.01, (performance.now() - session.started) / 1000);
+  updateTimer(seconds);
+  field.disabled = true;
+  const length = session.text.length;
+  byId('total-chars').textContent = length;
+  byId('correct-chars').textContent = session.locked;
+  byId('error-chars').textContent = session.errors;
+  byId('accuracy-score').textContent = (100 * length / (length + session.errors)).toLocaleString('ja-JP', {maximumFractionDigits: 2}) + '%';
+  byId('wpm-score').textContent = byId('real-time-wpm').textContent;
+  byId('cpm-score').textContent = Math.round(session.locked * 60 / seconds);
+  byId('restart-btn').hidden = true;
+  score.hidden = false;
+  byId('score-title').focus({ preventScroll: true });
+  score.scrollIntoView({ block: 'nearest' });
+}
+
+field.addEventListener('compositionstart', () => {
+  composing = true;
+  byId('ime-indicator').hidden = false;
+});
+field.addEventListener('compositionend', () => {
+  composing = false;
+  byId('ime-indicator').hidden = true;
+  // ブラウザにより最後の input と compositionend の順序が違う。同じ値は onInput で除外。
+  const active = session;
+  setTimeout(() => { if (session === active) onInput(); }, 0);
+});
+field.addEventListener('input', onInput);
+for (const name of ['paste', 'drop']) field.addEventListener(name, event => event.preventDefault());
+field.addEventListener('beforeinput', event => {
+  if (['insertFromPaste', 'insertFromDrop', 'historyUndo', 'historyRedo'].includes(event.inputType)) event.preventDefault();
+});
+field.addEventListener('keydown', event => {
+  if (event.isComposing || composing || !session) return;
+  if (event.key === 'Backspace' && session.typed.length === session.locked) event.preventDefault();
+  if (event.key === 'Tab' && !event.shiftKey && session.text[session.locked] === '\t') {
+    event.preventDefault();
+    field.setRangeText('\t', field.selectionStart, field.selectionEnd, 'end');
+    onInput();
   }
 });
 
-// ---- 練習ファイル一覧を読み込む ---- //
-function loadFileList() {
-  fetch("Practice/files.json")
-    .then(res => {
-      if (!res.ok) throw new Error(`files.json の読み込みに失敗しました (${res.status})`);
-      return res.json();
-    })
-    .then(fileList => {
-      if (!Array.isArray(fileList)) {
-        throw new Error('ファイルリストの形式が正しくありません');
-      }
-
-      fileList.forEach(filename => {
-        if (filename && typeof filename === 'string') {
-          const option = document.createElement("option");
-          option.value = filename;
-          option.textContent = filename;
-          fileSelect.appendChild(option);
-        }
-      });
-
-      if (fileSelect.options.length > 1) { // デフォルトオプション以外があるか
-        fileSelect.disabled = false;
-        startBtn.disabled = false;
-      } else {
-        throw new Error('利用可能な練習ファイルが見つかりません');
-      }
-    })
-    .catch(err => {
-      console.error('ファイルリスト読み込みエラー:', err);
-      alert(`練習ファイル一覧の読み込みに失敗しました。\n詳細: ${err.message}`);
-
-      // フォールバック: デフォルトファイルを追加
-      const defaultOption = document.createElement("option");
-      defaultOption.value = "sample.md";
-      defaultOption.textContent = "サンプルテキスト";
-      fileSelect.appendChild(defaultOption);
-      fileSelect.disabled = false;
-      startBtn.disabled = false;
-    });
-}
-
-
-// ---- 選択した md ファイルを取得してプレーンテキスト化 ---- //
-function fetchPracticeText(filename) {
-  if (!filename || typeof filename !== 'string') {
-    alert('ファイル名が正しくありません。');
-    return;
-  }
-
-  fetch(`Practice/${encodeURIComponent(filename)}`)
-    .then(res => {
-      if (!res.ok) throw new Error(`md ファイルの読み込みに失敗しました (${res.status})`);
-      return res.text();
-    })
-    .then(markdown => {
-      if (!markdown || markdown.trim().length === 0) {
-        throw new Error('ファイルが空です');
-      }
-
-      practiceText = markdown.replace(/\r\n/g, "\n").trim();
-
-      if (practiceText.length === 0) {
-        throw new Error('有効なテキストが見つかりません');
-      }
-
-      resetTypingArea();
-      renderDisplay();   // 初期表示（全て灰色）
-      activateTyping();
-    })
-    .catch(err => {
-      console.error('練習テキスト読み込みエラー:', err);
-      alert(`練習テキストの読み込みに失敗しました。\n詳細: ${err.message}`);
-
-      // フォールバック: デフォルトテキストを使用
-      practiceText = "これはサンプルテキストです。\n実際の練習ファイルが読み込めませんでした。";
-      resetTypingArea();
-      renderDisplay();
-      activateTyping();
-    });
-}
-
-// ---- タイピングエリアを初期化 ---- //
-function resetTypingArea() {
-  try {
-    userInput = "";
-    lockedLength = 0;
-    totalKeystrokes = 0;
-    errorCount = 0;
-
-    // タイマーをクリア
-    if (timerInterval) {
-      clearInterval(timerInterval);
-      timerInterval = null;
-    }
-
-    if (timerSpan) {
-      timerSpan.textContent = "0.00";
-    }
-
-    startTime = null;
-
-    // コンテナをクリア
-    if (typingContainer) {
-      typingContainer.innerHTML = "";
-    }
-
-    // 入力エリアをリセット
-    if (textInput) {
-      textInput.value = "";
-      textInput.disabled = false;
-      // フォーカスは非同期で実行してDOMの更新を待つ
-      setTimeout(() => {
-        if (textInput && !textInput.disabled) {
-          textInput.focus();
-        }
-      }, 100);
-      // 即座にもフォーカスを試みる
-      textInput.focus();
-    }
-
-    // マウスクリック回数をリセット
-    mouseClickCount = 0;
-    updateMouseClickDisplay();
-
-    // スコアエリアを非表示
-    if (scoreArea) {
-      scoreArea.style.display = "none";
-    }
-
-    // 進捗バーを非表示
-    if (progressSection) {
-      progressSection.style.display = "none";
-    }
-
-    // リアルタイムWPMをリセット
-    if (realTimeWpmSpan) {
-      realTimeWpmSpan.textContent = "0";
-    }
-
-    // IME状態をリセット
-    isComposing = false;
-    composingText = "";
-    hideImeIndicator();
-
-
-  } catch (error) {
-    console.error('タイピングエリアリセットエラー:', error);
-  }
-}
-
-// ---- テキストを行に分割するヘルパー ----
-function splitTextIntoLines(text) {
-  // 単純に改行で分割
-  return text.split('\n');
-}
-
-// ---- 表示を更新（見本テキストのハイライト） ---- //
-function renderDisplay() {
-  try {
-    if (!practiceText || practiceText.length === 0) {
-      if (typingContainer) typingContainer.innerHTML = "";
-      return;
-    }
-
-    if (!typingContainer) return;
-
-    // パフォーマンスのため、既存のDOMがあれば更新、なければ生成としたいが
-    // ここではシンプルに再生成する（行数が多い場合は要注意）
-    typingContainer.innerHTML = "";
-
-    const lines = splitTextIntoLines(practiceText);
-
-    let currentInputHeader = 0; // ユーザー入力の現在位置
-    let activeLineIndex = -1; // カーソルがある行
-
-    lines.forEach((lineText, index) => {
-      // この行の範囲
-      const isLastLine = index === lines.length - 1;
-      const lineLength = lineText.length + (isLastLine ? 0 : 1); // +1 for \n
-
-      // カーソル位置判定
-      // ユーザー入力がこの行の範囲内にある、または
-      // ユーザー入力がまだここまで達していない最初の行
-      const isLineActive = (userInput.length >= currentInputHeader && userInput.length < currentInputHeader + lineLength);
-      if (isLineActive) {
-        activeLineIndex = index;
-      }
-      // もしくは、入力が完了していて、かつ最後の行まで入力済みの場合の考慮は別途不要（activeLineIndexは更新されないだけ）
-      // ただし完了時は activeLineIndex = lines.length - 1 としたい場合もあるが、要件による
-
-      // 行コンテナ作成
-      const rowDiv = document.createElement('div');
-      rowDiv.className = `line-row ${isLineActive ? 'active' : ''}`;
-      rowDiv.id = `line-${index}`;
-
-      // 各文字をスパンで生成
-      for (let i = 0; i < lineText.length; i++) {
-        const refChar = lineText[i];
-        const span = document.createElement('span');
-        span.textContent = refChar;
-        span.className = 'untyped-char'; // デフォルト
-
-        // 文字の絶対インデックス
-        const charGlobalIndex = currentInputHeader + i;
-
-        if (charGlobalIndex < userInput.length) {
-          // 入力済み
-          const inputChar = userInput[charGlobalIndex];
-          if (inputChar === refChar) {
-            span.className = 'typed-correct';
-          } else {
-            span.className = 'typed-incorrect';
-          }
-        } else if (charGlobalIndex === userInput.length) {
-          // カーソル位置（次の入力位置）
-          span.className = 'current-char';
-        }
-
-        rowDiv.appendChild(span);
-      }
-
-      // 改行文字の扱い (表示のみ)
-      if (!isLastLine) {
-        const returnSpan = document.createElement('span');
-        returnSpan.textContent = '↵';
-        returnSpan.className = 'return-mark untyped';
-
-        const returnGlobalIndex = currentInputHeader + lineText.length;
-        if (returnGlobalIndex < userInput.length) {
-          // 入力済み（改行済み）
-          // ユーザー入力の該当箇所が \n かどうかチェック
-          if (userInput[returnGlobalIndex] === '\n') {
-            returnSpan.className = 'return-mark correct';
-          } else {
-            returnSpan.className = 'return-mark incorrect';
-          }
-        } else if (returnGlobalIndex === userInput.length) {
-          returnSpan.className = 'current-char return-mark'; // カーソルが改行にある場合
-        }
-        rowDiv.appendChild(returnSpan);
-      }
-
-      typingContainer.appendChild(rowDiv);
-      currentInputHeader += lineLength;
-    });
-
-    // 自動スクロール
-    if (activeLineIndex !== -1) {
-      const activeRow = document.getElementById(`line-${activeLineIndex}`);
-      if (activeRow) {
-        activeRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }
-
-    // 入力ガイドを更新
-    updateInputGuide();
-
-  } catch (error) {
-    console.error('表示更新でエラーが発生しました:', error);
-  }
-}
-
-// ---- 貼り付け・ドロップを禁止 ---- //
-function disablePasteAndDrop() {
-  textInput.addEventListener("paste", e => e.preventDefault());
-  textInput.addEventListener("drop", e => e.preventDefault());
-}
-
-// ---- キー入力を受け付け、タイマーを動かす ---- //
-function activateTyping() {
-  // 開始時刻を記録
-  startTime = Date.now();
-  // 100ms ごとにタイマーを更新
-  timerInterval = setInterval(updateTimer, 100);
-
-  // 進捗バーを表示
-  if (progressSection) {
-    progressSection.style.display = "block";
-  }
-
-  // 入力イベントを監視
-  textInput.removeEventListener("input", onUserInput); // 重複登録を防止
-  textInput.removeEventListener("keydown", onKeyDown);
-  textInput.addEventListener("input", onUserInput);
-  textInput.addEventListener("keydown", onKeyDown);
-
-  // 初期進捗更新
-  updateProgressBar();
-
-  // 初期入力文字数表示
-  updateInputCharsDisplay();
-
-  // IME変換イベントを監視
-  textInput.addEventListener("compositionstart", onCompositionStart);
-  textInput.addEventListener("compositionupdate", onCompositionUpdate);
-  textInput.addEventListener("compositionend", onCompositionEnd);
-
-  // 確実にフォーカスを当てる
-  setTimeout(() => {
-    if (textInput && !textInput.disabled) {
-      textInput.focus();
-      console.log('Input focused in activateTyping');
-    }
-  }, 150);
-}
-
-// ---- ユーザーの入力を反映 ---- //
-function onUserInput() {
-  // IME変換中は処理をスキップ
-  if (isComposing) {
-    return;
-  }
-
-  const val = textInput.value;
-
-  // キーストローク数をカウント （入力が増えた場合のみ）
-  if (val.length > userInput.length) {
-    totalKeystrokes++;
-
-    // エラーをカウントとサウンド再生
-    const newCharIndex = userInput.length;
-    if (newCharIndex < practiceText.length && val[newCharIndex] !== practiceText[newCharIndex]) {
-      errorCount++;
-      playSound('error');
-    } else {
-      playSound('correct');
-    }
-  }
-
-  // 文字数が練習テキストを超えないよう切り詰め
-  if (val.length > practiceText.length) {
-    // イベントリスナーを一時的に削除してから値を設定
-    textInput.removeEventListener("input", onUserInput);
-    textInput.value = val.slice(0, practiceText.length);
-    // イベントリスナーを再度追加
-    textInput.addEventListener("input", onUserInput);
-    return;
-  }
-
-  // ロックされた部分が変更されていないかチェック
-  if (val.length < lockedLength || val.substring(0, lockedLength) !== practiceText.substring(0, lockedLength)) {
-    // ロックされた部分が変更された場合、元に戻す
-    textInput.removeEventListener("input", onUserInput);
-    textInput.value = userInput;
-    textInput.addEventListener("input", onUserInput);
-    // カーソルを正しい位置に移動（ロックされた部分の直後）
-    textInput.setSelectionRange(lockedLength, lockedLength);
-    return;
-  }
-
-  userInput = val;
-
-  // 正しく入力された文字をロック
-  updateLockedLength();
-
-  renderDisplay();
-
-  // 入力文字数表示を更新
-  updateInputCharsDisplay();
-
-  // すべて入力し終えたら完了処理
-  if (userInput.length === practiceText.length) {
-    finishTyping();
-  }
-}
-
-// ---- ロックされた文字数を更新 ---- //
-function updateLockedLength() {
-  let newLockedLength = lockedLength;
-
-  // 現在のロック位置から順番に正しい文字をチェック
-  for (let i = lockedLength; i < userInput.length; i++) {
-    if (userInput[i] === practiceText[i]) {
-      newLockedLength = i + 1;
-    } else {
-      break; // 間違った文字が見つかったら停止
-    }
-  }
-
-  lockedLength = newLockedLength;
-}
-
-// ---- IME変換開始時の処理 ---- //
-function onCompositionStart(e) {
-  isComposing = true;
-  composingText = ""; // 開始時にリセット
-  showImeIndicator();
-}
-
-// ---- IME変換更新時の処理 ---- //
-function onCompositionUpdate(e) {
-  composingText = e.data || '';
-  // Removed custom preview updates as textarea handles it natively
-
-
-  // インライン表示のために再描画（見本側にも何らかのアクションが必要ならここ）
-  // 分離モードでは、IME入力中の文字は textarea 側に自然に表示されるため、
-  // 見本側には特に何も表示しなくて良い（あるいはカーソル位置を強調するなど）
-  renderDisplay();
-}
-
-// ---- IME変換終了時の処理 ---- //
-function onCompositionEnd(e) {
-  isComposing = false;
-  composingText = ""; // 確定したのでリセット
-  hideImeIndicator();
-
-  // hideImeCompositionKeyDisplay(); // Removed
-  // updateImeCompositionDisplay(); // Removed
-
-  // 変換が確定したので、入力処理を実行
-  setTimeout(() => {
-    onUserInput();
-  }, 0);
-}
-
-// ---- キー押下時の制御 ---- //
-function onKeyDown(e) {
-  const key = e.key;
-
-  // カーソル移動キーを無効化
-  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(key)) {
-    e.preventDefault();
-    return;
-  }
-
-  // Backspaceの制御：ロックされた文字は削除できない
-  if (key === 'Backspace') {
-    const currentLength = textInput.value.length;
-    if (currentLength <= lockedLength) {
-      e.preventDefault();
-      return;
-    }
-  }
-
-  // Delete キーを無効化
-  if (key === 'Delete') {
-    e.preventDefault();
-    return;
-  }
-
-  // Ctrl+A（全選択）を無効化
-  if (e.ctrlKey && key === 'a') {
-    e.preventDefault();
-    return;
-  }
-
-  // Ctrl+Z（元に戻す）を無効化
-  if (e.ctrlKey && key === 'z') {
-    e.preventDefault();
-    return;
-  }
-
-  // Ctrl+Y（やり直し）を無効化
-  if (e.ctrlKey && key === 'y') {
-    e.preventDefault();
-    return;
-  }
-
-  // 記号入力は全て許可（IME経由での入力を含む）
-  // jisKeyMapに定義されている記号は全て入力可能
-}
-
-// ---- タイピング完了時の処理 ---- //
-function finishTyping() {
-  clearInterval(timerInterval);
-  textInput.disabled = true;
-  const elapsed = (Date.now() - startTime) / 1000;
-  timerSpan.textContent = elapsed.toFixed(2);
-
-  // スコアを計算・表示
-  calculateAndDisplayScore(elapsed);
-}
-
-// ---- タイマー表示更新 ---- //
-function updateTimer() {
-  const elapsed = (Date.now() - startTime) / 1000;
-  timerSpan.textContent = elapsed.toFixed(2);
-
-  // リアルタイムWPMを更新
-  updateRealTimeWPM(elapsed);
-
-  // 進捗バーを更新
-  updateProgressBar();
-
-  // 入力文字数を更新
-  updateInputCharsDisplay();
-}
-
-// ---- マウスクリック監視を設定 ---- //
-function setupMouseClickTracking() {
-  document.addEventListener("click", onMouseClick);
-}
-
-// ---- マウスクリック時の処理 ---- //
-function onMouseClick() {
-  // タイピング練習中のみカウント
-  if (startTime && !textInput.disabled) {
-    mouseClickCount++;
-    updateMouseClickDisplay();
-    // クリック時にinputにフォーカスを当てる
-    if (textInput && !textInput.disabled) {
-      textInput.focus();
-    }
-  }
-}
-
-// ---- マウスクリック回数表示を更新 ---- //
-function updateMouseClickDisplay() {
-  if (mouseClicksSpan) {
-    mouseClicksSpan.textContent = mouseClickCount;
-  }
-}
-
-// ---- 入力文字数表示を更新 ---- //
-function updateInputCharsDisplay() {
-  const inputCharsElement = document.getElementById("input-chars");
-  if (inputCharsElement) {
-    inputCharsElement.textContent = userInput.length;
-  }
-}
-
-// ---- IMEインジケータ表示 ---- //
-function showImeIndicator() {
-  const indicator = document.getElementById("ime-indicator");
-  if (indicator) {
-    indicator.classList.add("active");
-  }
-}
-
-// ---- IMEインジケータ非表示 ---- //
-function hideImeIndicator() {
-  const indicator = document.getElementById("ime-indicator");
-  if (indicator) {
-    indicator.classList.remove("active");
-  }
-}
-
-
-// ---- 入力ガイド更新 ---- //
-function updateInputGuide() {
-  if (!guideNextCharElement || !guideKeyHintElement || !guideCharWidthElement) return;
-
-  // テキストがない、または完了している場合
-  if (!practiceText || userInput.length >= practiceText.length) {
-    guideNextCharElement.textContent = "-";
-    guideCharWidthElement.textContent = "-";
-    guideCharWidthElement.className = "text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded text-white bg-gray-400";
-    guideKeyHintElement.innerHTML = '<span class="text-sm text-gray-500 dark:text-gray-400">完了！</span>';
-    return;
-  }
-
-  const nextCharIndex = userInput.length;
-  const nextChar = practiceText[nextCharIndex];
-
-  // 半角・全角判定
-  // ASCIIコード範囲(0x00-0x7F)と半角カタカナ(0xFF61-0xFF9F)を半角とする
-  const isHalf = /^[\x00-\x7F\uff61-\uff9f]+$/.test(nextChar);
-
-  if (isHalf) {
-    guideCharWidthElement.textContent = "半角";
-    // Blue-500 for Half-width
-    guideCharWidthElement.className = "text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded text-white bg-blue-500";
-  } else {
-    guideCharWidthElement.textContent = "全角";
-    // Green-500 for Full-width
-    guideCharWidthElement.className = "text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded text-white bg-green-500";
-  }
-
-  // エラー判定（現在の入力長がロック長より長い場合はミスしている）
-  if (userInput.length > lockedLength) {
-    // エラー表示
-    guideCharWidthElement.textContent = "エラー";
-    guideCharWidthElement.className = "text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded text-white bg-red-500";
-
-    // ガイドテキスト
-    guideNextCharElement.textContent = "一つ前の文字を間違えています";
-    guideNextCharElement.className = "text-lg font-bold text-red-600 dark:text-red-400 font-mono min-w-[2rem] text-center leading-none flex-shrink-0"; // 文字サイズを小さく調整
-
-    // キーヒント
-    guideKeyHintElement.innerHTML = '';
-    const bsSpan = document.createElement('span');
-    bsSpan.className = 'key-button';
-    bsSpan.textContent = 'BackSpace';
-    guideKeyHintElement.appendChild(bsSpan);
-    return;
-  }
-
-  // 通常表示に戻す（エラーでない場合）
-  guideNextCharElement.className = "text-3xl font-bold text-gray-800 dark:text-white font-mono min-w-[2rem] text-center leading-none flex-shrink-0";
-
-  // 次の文字を表示
-  // 改行文字の場合は表示を変える
-  if (nextChar === '\n') {
-    guideNextCharElement.textContent = '↵';
-  } else {
-    guideNextCharElement.textContent = nextChar;
-  }
-
-  // キーヒントを表示
-  guideKeyHintElement.innerHTML = ''; // クリア
-
-  // jisKeyMapから検索
-  let keys = jisKeyMap[nextChar];
-
-  // 見つからない場合はキーを表示しない（漢字など）
-  if (!keys) {
-    // もし改行ならEnterのみ表示
-    if (nextChar === '\n') {
-      keys = ['Enter'];
-    } else {
-      // 漢字などは重複表示になるためヒントなし
-      keys = [];
-    }
-  }
-
-  // キーを表示用HTMLに変換して追加
-  keys.forEach(key => {
-    const keySpan = document.createElement('span');
-    keySpan.className = 'key-button'; // styles.cssで定義済み
-
-    // Shiftなどの修飾キーを含む場合の表示調整（例: ['Shift', 'A']）は
-    // jisKeyMapの構造上、配列の要素として渡ってくるわけではなく、要素自体が配列になるわけではない
-    // jisKeyMapの定義を見ると: 'A': ['Shift', 'A'] となっている
-    // つまり keys は ['Shift', 'A'] のような配列になる可能性がある
-
-    // このループは keys配列（文字の構成要素）を回しているつもりだが、JISマップの定義は
-    // 1つの文字に対して「キーの配列」を返している。
-    // 例: 'か' -> ['k', 'a'] （2文字打つ）
-    // 例: 'A' -> ['Shift', 'A'] （Shift押しながらA）
-
-    // なので、これは「一連のキーストローク」なのか「同時押し」なのかを区別する必要があるが、
-    // 現在のマップ定義は混在している。
-    // 英大文字: ['Shift', 'A'] -> ShiftとAの同時押し（あるいは順押し）
-    // ひらがな: ['k', 'a'] -> kのあとにa
-
-    // 簡易的にすべて「キー」として並べる
-    keySpan.textContent = key;
-    guideKeyHintElement.appendChild(keySpan);
-
-    // キーの間にプラス記号などは入れない（ローマ字入力 k a などがあるため）
-    // ただし、Shiftの場合は + があったほうがわかりやすいかも？
-    // 現状は単純に並べる
-  });
-}
-
-// ---- ダークモード初期化 ---- //
-function initializeDarkMode() {
-  const isDark = localStorage.getItem('theme') === 'dark' ||
-    (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches);
-
-  if (isDark) {
-    document.documentElement.classList.add('dark');
-    themeIcon.textContent = '☀️';
-  } else {
-    document.documentElement.classList.remove('dark');
-    themeIcon.textContent = '🌙';
-  }
-
-  if (darkModeToggle) {
-    darkModeToggle.addEventListener('click', () => {
-      document.documentElement.classList.toggle('dark');
-      if (document.documentElement.classList.contains('dark')) {
-        localStorage.setItem('theme', 'dark');
-        themeIcon.textContent = '☀️';
-      } else {
-        localStorage.setItem('theme', 'light');
-        themeIcon.textContent = '🌙';
-      }
-    });
-  }
-}
-
-// ---- 低解像度レイアウト初期化 ---- //
-function initializeLowResolutionLayout() {
-  // 必要に応じて実装
-}
-
-// ---- エラーハンドリング設定 ---- //
-function setupErrorHandling() {
-  window.addEventListener('error', (event) => {
-    console.error('Global error caught:', event.error);
-  });
-}
-
-// ---- サウンド再生 ---- //
-function playSound(type) {
-  // 簡易サウンド実装 (Web Audio API or HTML5 Audio)
-  // 今回は省略、または必要に応じて追加
-}
-function hideImeIndicator() {
-  const indicator = document.getElementById('ime-indicator');
-  if (indicator) {
-    indicator.classList.remove('active');
-  }
-}
-
-// ---- IME変換プレビュー更新 ---- //
-function updateImePreview(compositionText) {
-  try {
-    const preview = document.getElementById('ime-preview');
-    if (!preview) {
-      console.warn('IMEプレビュー要素が見つかりません');
-      return;
-    }
-
-    if (compositionText && compositionText.trim()) {
-      preview.textContent = compositionText;
-      preview.classList.add('visible');
-
-      // 現在の文字表示エリアの中央に配置
-      if (currentCharDisplay) {
-        const rect = currentCharDisplay.getBoundingClientRect();
-        const containerRect = currentCharDisplay.parentElement.getBoundingClientRect();
-
-        // 中央に配置
-        const left = (containerRect.width - preview.offsetWidth) / 2;
-        preview.style.left = Math.max(20, left) + 'px';
-        preview.style.top = '-60px';
-      }
-    } else {
-      preview.classList.remove('visible');
-    }
-  } catch (error) {
-    console.error('IMEプレビュー更新でエラーが発生しました:', error);
-  }
-}
-
-// ---- IME変換プレビュー非表示 ---- //
-function hideImePreview() {
-  const preview = document.getElementById('ime-preview');
-  if (preview) {
-    preview.classList.remove('visible');
-    preview.textContent = '';
-  }
-}
-
-// ---- IME変換中の文字表示更新 ---- //
-function updateImeCompositionDisplay() {
-  // renderDisplayを再実行してIME状態を反映
-  if (practiceText) {
-    renderDisplay();
-  }
-}
-
-// ---- IME変換中の文字をキー表示エリアに表示 ---- //
-function updateImeCompositionKeyDisplay(compositionText) {
-  if (!imeCompositionDisplay) return;
-
-  if (compositionText && compositionText.trim() !== '') {
-    imeCompositionDisplay.textContent = `入力中: ${compositionText}`;
-    imeCompositionDisplay.classList.remove('hidden');
-    imeCompositionDisplay.classList.add('flex');
-  } else {
-    imeCompositionDisplay.classList.add('hidden');
-    imeCompositionDisplay.classList.remove('flex');
-  }
-}
-
-// ---- IME変換中の文字表示を非表示 ---- //
-function hideImeCompositionKeyDisplay() {
-  if (imeCompositionDisplay) {
-    imeCompositionDisplay.classList.add('hidden');
-    imeCompositionDisplay.classList.remove('flex');
-    imeCompositionDisplay.textContent = '';
-  }
-}
-
-
-// ---- 入力モード表示を更新 (削除済み) ---- //
-function updateInputModeDisplay(currentChar) {
-  // UI簡素化のため削除
-}
-
-// ---- キー表示を更新 ---- //
-function updateKeyDisplay() {
-  // キーガイド機能は削除されたため、何もしない
-}
-
-
-
-// スクロール関数は不要（新しいレイアウトでは使用しない）
-
-// ---- スコア計算・表示関数 ---- //
-function calculateAndDisplayScore(elapsedSeconds) {
-  const totalChars = practiceText.length;
-  const correctChars = lockedLength;
-  const incorrectChars = totalChars - correctChars;
-
-  // WPM (Words Per Minute) - 日本語では1単語 = 5文字として計算
-  const wpm = Math.round((correctChars / 5) / (elapsedSeconds / 60));
-
-  // CPM (Characters Per Minute)
-  const cpm = Math.round(correctChars / (elapsedSeconds / 60));
-
-  // 正確率
-  const accuracy = totalChars > 0 ? Math.round((correctChars / totalChars) * 100) : 0;
-
-  // DOM要素を取得して値を設定
-  document.getElementById("wpm-score").textContent = wpm;
-  document.getElementById("cpm-score").textContent = cpm;
-  document.getElementById("accuracy-score").textContent = accuracy + "%";
-  document.getElementById("total-chars").textContent = totalChars;
-  document.getElementById("correct-chars").textContent = correctChars;
-  document.getElementById("error-chars").textContent = incorrectChars;
-
-  // スコアエリアを表示
-  if (scoreArea) {
-    scoreArea.style.display = "block";
-    scoreArea.scrollIntoView({ behavior: "smooth", block: "center" });
-  }
-}
-
-
-// ---- ダークモード初期化 ---- //
-function initializeDarkMode() {
-  // ローカルストレージからテーマを読み込み
-  const savedTheme = localStorage.getItem('theme') || 'light';
-  document.body.setAttribute('data-theme', savedTheme);
-  updateThemeIcon(savedTheme);
-
-  // ダークモードトグルボタンのイベントリスナー
-  if (darkModeToggle) {
-    darkModeToggle.addEventListener('click', toggleDarkMode);
-  }
-}
-
-// ---- ダークモード切り替え ---- //
-function toggleDarkMode() {
-  const currentTheme = document.body.getAttribute('data-theme');
-  const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-
-  document.body.setAttribute('data-theme', newTheme);
-  localStorage.setItem('theme', newTheme);
-  updateThemeIcon(newTheme);
-}
-
-// ---- テーマアイコン更新 ---- //
-function updateThemeIcon(theme) {
-  if (themeIcon) {
-    themeIcon.textContent = theme === 'dark' ? '☀️' : '🌙';
-  }
-}
-
-// ---- タイピングサウンド再生 ---- //
-function playSound(type) {
-  if (!soundEnabled) return;
-
-  // Web Audio APIを使用して簡単なビープ音を生成
-  try {
-    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
-
-    // AudioContextが無効な場合は早期リターン
-    if (audioContext.state === 'suspended') {
-      audioContext.resume().catch(() => {
-        // AudioContext の resume に失敗した場合は静かに失敗
-      });
-    }
-
-    const oscillator = audioContext.createOscillator();
-    const gainNode = audioContext.createGain();
-
-    oscillator.connect(gainNode);
-    gainNode.connect(audioContext.destination);
-
-    if (type === 'correct') {
-      oscillator.frequency.setValueAtTime(800, audioContext.currentTime);
-      gainNode.gain.setValueAtTime(0.1, audioContext.currentTime);
-      gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.1);
-    } else if (type === 'error') {
-      oscillator.frequency.setValueAtTime(300, audioContext.currentTime);
-      gainNode.gain.setValueAtTime(0.15, audioContext.currentTime);
-      gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.2);
-    }
-
-    oscillator.start(audioContext.currentTime);
-    oscillator.stop(audioContext.currentTime + 0.1);
-
-    // AudioContextを適切にクリーンアップ
-    setTimeout(() => {
-      try {
-        audioContext.close();
-      } catch (e) {
-        // クリーンアップエラーは無視
-      }
-    }, 200);
-  } catch (error) {
-    // サウンド再生に失敗してもエラーを表示しない
-    console.debug('サウンド再生に失敗:', error.message);
-  }
-}
-
-// ---- 低解像度レイアウト初期化 ---- //
-function initializeLowResolutionLayout() {
-  const statsToggle = document.getElementById('stats-toggle');
-  const statsGrid = document.getElementById('stats-grid');
-
-  // 低解像度でのみトグルボタンを表示
-  if (window.innerWidth <= 1366 && window.innerHeight <= 768) {
-    if (statsToggle) {
-      statsToggle.style.display = 'flex';
-      statsToggle.addEventListener('click', toggleStatsVisibility);
-    }
-  }
-
-  // リサイズ時のハンドラ
-  window.addEventListener('resize', () => {
-    if (window.innerWidth <= 1366 && window.innerHeight <= 768) {
-      if (statsToggle) statsToggle.style.display = 'flex';
-    } else {
-      if (statsToggle) statsToggle.style.display = 'none';
-      if (statsGrid) statsGrid.classList.remove('hidden');
-    }
-  });
-}
-
-// ---- 統計表示切り替え ---- //
-function toggleStatsVisibility() {
-  const statsGrid = document.getElementById('stats-grid');
-  const statsToggle = document.getElementById('stats-toggle');
-
-  if (statsGrid) {
-    if (statsGrid.classList.contains('hidden')) {
-      statsGrid.classList.remove('hidden');
-      if (statsToggle) statsToggle.textContent = '❌';
-    } else {
-      statsGrid.classList.add('hidden');
-      if (statsToggle) statsToggle.textContent = '📊';
-    }
-  }
-}
-
-// ---- エラーハンドリング設定 ---- //
-function setupErrorHandling() {
-  // グローバルエラーハンドラー
-  window.addEventListener('error', (event) => {
-    console.error('グローバルエラー:', {
-      message: event.message,
-      filename: event.filename,
-      lineno: event.lineno,
-      colno: event.colno,
-      error: event.error
-    });
-
-    // ユーザーにエラーを通知（重大なエラーのみ）
-    if (event.error && event.error.name !== 'TypeError') {
-      console.warn('アプリケーションでエラーが発生しました。ファンクションの一部が動作しない可能性があります。');
-    }
-  });
-
-  // Promiseのリジェクションハンドラー
-  window.addEventListener('unhandledrejection', (event) => {
-    console.error('未処理のPromiseリジェクション:', event.reason);
-
-    // ネットワークエラーの場合はユーザーに通知
-    if (event.reason && event.reason.message && event.reason.message.includes('fetch')) {
-      console.warn('ネットワークエラーが発生しました。インターネット接続を確認してください。');
-    }
-
-    // エラーを処理済みとしてマーク（コンソールに表示されないように）
+document.addEventListener('keydown', event => {
+  if (!session || composing || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+  if (event.key === 'Escape' || event.key === 'F5') {
     event.preventDefault();
-  });
+    start(session.text);
+  }
+});
+
+// 開始・再試行ボタンのクリックを新しい練習に含めず、キーボード操作も除外。
+document.addEventListener('click', event => {
+  if (session && !session.done && event.detail > 0) byId('mouse-clicks').textContent = ++session.clicks;
+}, true);
+
+// 端末によっては矢印キーだけで選択が確定しないため、案内どおり上下で選べるようにする。
+fileSelect.addEventListener('keydown', event => {
+  if (event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  event.preventDefault();
+  const index = fileSelect.selectedIndex + (event.key === 'ArrowDown' ? 1 : -1);
+  fileSelect.selectedIndex = Math.max(0, Math.min(index, fileSelect.options.length - 1));
+  fileSelect.dispatchEvent(new Event('change', { bubbles: true }));
+});
+fileSelect.addEventListener('change', () => {
+  byId('start-btn').disabled = !fileSelect.value;
+  byId('load-error').hidden = true;
+});
+byId('start-btn').addEventListener('click', loadPractice);
+byId('reload-btn').addEventListener('click', loadChoices);
+byId('change-btn').addEventListener('click', changePractice);
+for (const id of ['retry-btn', 'restart-btn']) byId(id).addEventListener('click', () => start(session.text));
+byId('stats-toggle').addEventListener('click', event => {
+  const grid = byId('stats-grid');
+  grid.hidden = !grid.hidden;
+  event.currentTarget.setAttribute('aria-expanded', String(!grid.hidden));
+  event.currentTarget.textContent = grid.hidden ? '計測値を表示' : '計測値を隠す';
+});
+
+function setTheme(dark) {
+  document.body.dataset.theme = dark ? 'dark' : 'light';
+  byId('dark-mode-toggle').textContent = dark ? 'ライト' : 'ダーク';
+}
+let dark = matchMedia('(prefers-color-scheme: dark)').matches;
+try {
+  const saved = localStorage.getItem('theme');
+  if (saved) dark = saved === 'dark';
+} catch { /* 保存できないときは端末設定を使う */ }
+setTheme(dark);
+byId('dark-mode-toggle').addEventListener('click', () => {
+  setTheme(document.body.dataset.theme !== 'dark');
+  try { localStorage.setItem('theme', document.body.dataset.theme); } catch { /* この画面だけに適用 */ }
+});
+
+byId('sound-toggle').addEventListener('click', event => {
+  const button = event.currentTarget;
+  const enabled = button.getAttribute('aria-pressed') !== 'true';
+  button.setAttribute('aria-pressed', String(enabled));
+  button.textContent = enabled ? '入力音 オン' : '入力音 オフ';
+});
+
+function playTone(wrong) {
+  if (byId('sound-toggle').getAttribute('aria-pressed') !== 'true' || !window.AudioContext) return;
+  audioContext ??= new AudioContext();
+  if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
+  const tone = audioContext.createOscillator();
+  const volume = audioContext.createGain();
+  tone.connect(volume).connect(audioContext.destination);
+  tone.frequency.value = wrong ? 300 : 800;
+  volume.gain.setValueAtTime(0.07, audioContext.currentTime);
+  volume.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.08);
+  tone.start();
+  tone.stop(audioContext.currentTime + 0.09);
 }
 
-// スクロールリセット関数は不要（新しいレイアウトでは使用しない）
+loadChoices();
