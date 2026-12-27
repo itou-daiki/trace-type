@@ -292,6 +292,29 @@ function updateTimer(seconds) {
   byId('real-time-wpm').textContent = seconds ? Math.round(session.locked * 12 / seconds) : 0;
 }
 
+const rounds = new Map();
+function compareRound(seconds) {
+  const key = fileSelect.value;
+  const list = rounds.get(key) || [];
+  const previous = list.at(-1);
+  const cpm = Number(byId('cpm-score').textContent);
+  const row = [list.length+1, seconds.toFixed(2), session.locked, session.errors, cpm];
+  const signed = n => n>0 ? '+'+n : String(n);
+  byId('comparison').textContent = previous
+    ? `この教材の${row[0]}回目。前回との差　１分あたりの文字数 ${signed(cpm-previous[4])}字、誤入力 ${signed(session.errors-previous[3])}回。`
+    : '同じ教材でもう一度練習すると、速さと誤入力の変化を比べられます。記録はこのタブを閉じるか、再読み込みすると消えます。';
+  list.push(row);
+  rounds.set(key,list);
+  byId('save-practice').onclick = () => {
+    const csv = '回,秒,一致した文字数,誤入力の累計,１分あたりの文字数\r\n'+list.map(r=>r.join(',')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
+    a.download = key.replace(/\.md$/,'')+'-練習記録.csv';
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+  };
+}
+
 function finish() {
   session.done = true;
   clearInterval(intervalId);
@@ -306,6 +329,7 @@ function finish() {
   byId('wpm-score').textContent = byId('real-time-wpm').textContent;
   byId('cpm-score').textContent = Math.round(session.locked * 60 / seconds);
   byId('restart-btn').hidden = true;
+  compareRound(seconds);
   score.hidden = false;
   byId('score-title').focus({ preventScroll: true });
   score.scrollIntoView({ block: 'nearest' });
