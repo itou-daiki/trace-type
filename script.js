@@ -97,6 +97,7 @@ const fileSelect = byId('file-select');
 const field = byId('text-input');
 const sample = byId('typing-container');
 const score = byId('score-area');
+const shortFile = 'はじめての短文.md';
 let session = null;
 let intervalId;
 let composing = false;
@@ -119,6 +120,7 @@ async function loadChoices() {
       fileSelect.add(new Option(title, name));
     }
     fileSelect.disabled = false;
+    byId('short-practice').hidden = !choices.includes(shortFile);
   } catch {
     showError('教材の一覧を読み込めません。接続を確認して再読み込みしてください。');
     byId('reload-btn').hidden = false;
@@ -136,6 +138,7 @@ async function loadPractice() {
   if (!fileSelect.value || fileSelect.disabled) return;
   fileSelect.disabled = true;
   byId('start-btn').disabled = true;
+  byId('short-btn').disabled = true;
   byId('load-error').hidden = true;
   byId('load-status').textContent = '見本を読み込んでいます…';
   try {
@@ -150,18 +153,19 @@ async function loadPractice() {
   } finally {
     byId('load-status').textContent = '';
     fileSelect.disabled = false;
+    byId('short-btn').disabled = false;
     byId('start-btn').disabled = !fileSelect.value;
   }
 }
 
-function start(text) {
+function start(text, fullText = null) {
   clearInterval(intervalId);
   composing = false;
   byId('ime-indicator').hidden = true;
   byId('chooser').hidden = true;
   byId('instructions').hidden = true;
   byId('session').hidden = false;
-  byId('session-title').textContent = fileSelect.selectedOptions[0].text;
+  byId('session-title').textContent = (fullText ? '部分練習　' : '') + fileSelect.selectedOptions[0].text;
   byId('restart-btn').hidden = false;
   score.hidden = true;
   field.value = '';
@@ -177,15 +181,47 @@ function start(text) {
   });
   sample.replaceChildren(...nodes);
   sample.scrollTop = 0;
-  session = { text, nodes, typed: [], locked: 0, errors: 0, clicks: 0, done: false };
+  session = { text, nodes, typed: [], locked: 0, errors: 0, clicks: 0, done: false,
+    fullText, trouble: new Map(), correction: null,
+    elapsed: 0, runningSince: null, pauses: 0 };
   updateDisplay(0, 0);
   field.focus({ preventScroll: true });
   byId('session-title').scrollIntoView({ block: 'nearest' });
   if (field.getBoundingClientRect().bottom > innerHeight) field.scrollIntoView({ block: 'nearest' });
-  session.started = performance.now();
   updateTimer(0);
-  intervalId = setInterval(() => updateTimer((performance.now() - session.started) / 1000), 100);
+  syncClock();
 }
+
+// 入力欄、ウィンドウ、タブは別々にフォーカスや表示状態が変わる。
+// 複数の通知が続いても、計測中の区間だけを一度ずつ加える。
+function elapsedSeconds() {
+  const { elapsed, runningSince } = session;
+  return (elapsed + (runningSince === null ? 0 : performance.now() - runningSince)) / 1000;
+}
+
+function syncClock(event) {
+  if (!session || session.done) return;
+  const running = event?.type !== 'blur' && !document.hidden &&
+    document.hasFocus() && document.activeElement === field;
+  byId('pause-notice').hidden = running;
+  if (running === (session.runningSince !== null)) return;
+  if (running) {
+    session.runningSince = performance.now();
+    intervalId = setInterval(() => updateTimer(elapsedSeconds()), 100);
+  } else {
+    clearInterval(intervalId);
+    session.elapsed += performance.now() - session.runningSince;
+    session.runningSince = null;
+    session.pauses++;
+    updateTimer(elapsedSeconds());
+  }
+}
+
+for (const target of [field, window]) {
+  target.addEventListener('blur', syncClock);
+  target.addEventListener('focus', syncClock);
+}
+document.addEventListener('visibilitychange', syncClock);
 
 function changePractice() {
   clearInterval(intervalId);
@@ -201,12 +237,14 @@ function changePractice() {
 }
 
 function updateDisplay(from, oldLength) {
-  const { text, typed, locked, nodes } = session;
-  const end = Math.min(nodes.length - 1, Math.max(typed.length, oldLength));
+  const { text, typed, locked, nodes, correction } = session;
+  const end = Math.min(nodes.length - 1, Math.max(typed.length, oldLength) + 1);
   for (let i = from; i <= end; i++) {
     const node = nodes[i];
-    node.classList.toggle('typed-correct', i < typed.length && typed[i] === text[i]);
-    node.classList.toggle('typed-incorrect', i < typed.length && typed[i] !== text[i]);
+    const offset = i > locked ? correction?.shift || 0 : 0;
+    const entered = typed[i + offset];
+    node.classList.toggle('typed-correct', entered === text[i]);
+    node.classList.toggle('typed-incorrect', entered !== undefined && entered !== text[i]);
     node.classList.toggle('current-char', i === locked && i === typed.length);
   }
   const target = nodes[locked] || nodes.at(-1);
@@ -223,16 +261,50 @@ function updateDisplay(from, oldLength) {
   byId('progress-text').textContent = percent + '%';
   byId('counts').textContent = locked + ' / ' + text.length + ' 字が一致';
   byId('input-chars').textContent = typed.length;
+  byId('live-errors').textContent = session.errors;
   updateGuide();
 }
+
+const punctuation = {
+  '、':'読点「、」', '。':'句点「。」', ',':'半角コンマ「,」', '.':'半角ピリオド「.」',
+  '，':'全角コンマ「，」', '．':'全角ピリオド「．」'
+};
 
 function describeCharacter(char) {
   const special = { '\n': '改行 ↵', ' ': '半角空白', '　': '全角空白', '\t': 'Tab' };
   return special[char] || char;
 }
 
+// 入力例は手掛かりに限る。正誤はどの綴りでも確定した日本語で判定する。
+function kanaHint(char, following) {
+  const hiragana = c => /^[ァ-ヶ]$/.test(c) ? String.fromCodePoint(c.codePointAt(0) - 0x60) : c;
+  const first = hiragana(char);
+  const second = hiragana(following);
+  const examples = {
+    'し':'shi / si', 'ち':'chi / ti', 'つ':'tsu / tu', 'じ':'ji / zi', 'ふ':'fu / hu',
+    'ん':'nn', 'っ':'xtu / ltu'
+  };
+  const small = { 'ゃ':'a', 'ゅ':'u', 'ょ':'o' };
+  const pairs = { 'き':'ky', 'ぎ':'gy', 'し':'sh sy', 'じ':'j zy', 'ち':'ch ty',
+    'に':'ny', 'ひ':'hy', 'び':'by', 'ぴ':'py', 'み':'my', 'り':'ry' };
+  if (small[second] && pairs[first]) {
+    return char + following + ' → ' + pairs[first].split(' ').map(key => key + small[second]).join(' / ');
+  }
+  if (first === 'っ' && /^[か-ぢつ-どは-ぽ]$/.test(second)) {
+    const keys = jisKeyMap[second];
+    if (keys && /^[kgsztdhbpf]$/.test(keys[0])) {
+      return char + following + ' → ' + keys[0] + keys.join('') + '（' + char + 'だけなら xtu / ltu）';
+    }
+  }
+  if (/^[ぁぃぅぇぉゃゅょ]$/.test(first)) {
+    const keys = jisKeyMap[first].join('');
+    return 'x' + keys.slice(1) + ' / ' + keys;
+  }
+  return examples[first];
+}
+
 function updateGuide() {
-  const { text, typed, locked } = session;
+  const { text, typed, locked, correction } = session;
   const char = text[locked];
   const mistake = typed.length > locked;
   const hint = byId('guide-key-hint');
@@ -240,8 +312,9 @@ function updateGuide() {
   byId('input-guide').classList.toggle('error', mistake);
   const mismatch = byId('guide-mismatch');
   mismatch.hidden = !mistake;
-  mismatch.textContent = mistake ? '入力　' + describeCharacter(typed[locked]) : '';
+  mismatch.textContent = mistake ? '入力　' + (punctuation[typed[locked]] || describeCharacter(typed[locked])) : '';
   byId('select-error').hidden = !mistake;
+  byId('select-error').textContent = '最初の誤字を選択';
   byId('guide-label').textContent = !char ? '入力完了' : mistake ? '→　見本' : '次の文字';
   const blank = { '\n': '↵', ' ': '空白', '　': '空白', '\t': 'Tab' };
   byId('guide-next-char').textContent = char ? blank[char] || char : '';
@@ -249,11 +322,32 @@ function updateGuide() {
     /^[\x00-\x7f\uff61-\uff9f]$/.test(char) ? '半角' : '全角';
   if (!char) return;
   if (mistake) {
-    byId('guide-next-char').textContent = describeCharacter(char);
-    if ([' ', '　'].includes(char)) byId('guide-char-width').textContent = '';
+    byId('guide-next-char').textContent = punctuation[char] || describeCharacter(char);
+    if (punctuation[char] || [' ', '　'].includes(char)) byId('guide-char-width').textContent = '';
+    if (correction.shift === -1) {
+      mismatch.textContent = '1文字抜けているようです';
+      byId('select-error').textContent = '抜けた位置へ移動';
+      hint.textContent = 'Tab → Enter で挿入位置に移り、見本の文字を入れます。';
+      return;
+    }
+    if (correction.shift === 1) {
+      byId('select-error').textContent = '余分な文字を選択';
+      hint.textContent = 'Tab → Enter で余分な文字を選び、Backspace で消します。';
+      return;
+    }
     hint.textContent = typed.length === locked + 1
       ? '末尾の誤字は Backspace で消せます。'
       : 'Tab → Enter で誤字を選び、打ち直せます。';
+    return;
+  }
+  if (punctuation[char]) {
+    hint.textContent = punctuation[char] + (char === '、' ? '　日本語入力で , キー' :
+      char === '。' ? '　日本語入力で . キー' : '　全角・半角を確認');
+    return;
+  }
+  const example = kanaHint(char, text[locked + 1]);
+  if (example) {
+    hint.textContent = '入力例　' + example;
     return;
   }
   const keyChar = char === '　' ? char : char.normalize('NFKC');
@@ -270,10 +364,27 @@ function updateGuide() {
   });
 }
 
+// 一文字を補う、または除くだけで後ろがすべて合う場合に限って、
+// 位置ずれを一つの誤りとみなす。複数の直し方があるときは置換を優先する。
+function findCorrection(text, typed, locked) {
+  if (typed.length === locked) return null;
+  const fits = (start, shift) => {
+    for (let i = start; i < typed.length; i++) {
+      if (typed[i] !== text[i - shift]) return false;
+    }
+    return true;
+  };
+  if (typed.length > locked + 1 && fits(locked + 1, 0)) return { shift: 0 };
+  if (fits(locked, -1)) return { shift: -1 };
+  if (typed.length > locked + 1 && fits(locked + 1, 1)) return { shift: 1 };
+  return { shift: 0 };
+}
+
 function onInput(event) {
   if (!session || session.done || composing || event?.isComposing) return;
+  session.pendingCommit = null;
   const { typed, text, locked } = session;
-  const next = Array.from(field.value.normalize('NFC')).slice(0, text.length);
+  const next = Array.from(field.value.normalize('NFC'));
   const normalized = next.join('');
   if (field.value !== normalized) field.value = normalized;
 
@@ -291,42 +402,64 @@ function onInput(event) {
   let suffix = 0;
   while (suffix < Math.min(typed.length, next.length) - first &&
          typed[typed.length - 1 - suffix] === next[next.length - 1 - suffix]) suffix++;
-  const inserted = next.slice(first, next.length - suffix);
-  const errors = inserted.filter((char, i) => char !== text[first + i]).length;
+  const insertedEnd = next.length - suffix;
+  while (session.locked < text.length && next[session.locked] === text[session.locked]) session.locked++;
+  const complete = session.locked === text.length;
+  const correction = complete ? null : findCorrection(text, next, session.locked);
+  session.correction = correction;
+  let errors = 0;
+  for (let i = Math.max(first, session.locked); i < insertedEnd; i++) {
+    if (i > session.locked && correction?.shift) break;
+    if (next[i] === text[i]) continue;
+    errors++;
+    const position = Math.min(i, text.length - 1);
+    session.trouble.set(position, (session.trouble.get(position) || 0) + 1);
+  }
+  // 最後まで一致した後の余分な確定文字も数えてから、見本の長さに揃える。
+  if (complete && next.length > text.length) {
+    next.length = text.length;
+    field.value = next.join('');
+  }
   session.errors += errors;
   session.typed = next;
-  while (session.locked < next.length && next[session.locked] === text[session.locked]) session.locked++;
   // 途中の誤字を直して後続も一致したら、次の入力は一致済みの末尾から始める。
   if (session.locked === next.length && field.selectionStart !== field.value.length) {
     field.setSelectionRange(field.value.length, field.value.length);
   }
   updateDisplay(locked, typed.length);
   if (session.locked === text.length) finish();
-  if (inserted.length) {
+  if (insertedEnd > first) {
     try { playTone(errors > 0); } catch { /* 音が使えなくても練習は続ける */ }
   }
 }
 
 function updateTimer(seconds) {
   byId('timer').textContent = seconds.toFixed(2);
+  byId('live-cpm').textContent = seconds ? Math.round(session.locked * 60 / seconds) : 0;
   byId('real-time-wpm').textContent = seconds ? Math.round(session.locked * 12 / seconds) : 0;
 }
 
 const rounds = new Map();
-function compareRound(seconds) {
+function compareRound(seconds, accuracy) {
+  if (session.fullText) {
+    byId('comparison').textContent = '部分練習は前回との比較やCSVには含めません。「全文をもう一度」で戻れます。';
+    return;
+  }
   const key = fileSelect.value;
-  const list = rounds.get(key) || [];
+  const source = session.text.join('');
+  const saved = rounds.get(key);
+  const list = saved?.source === source ? saved.list : [];
   const previous = list.at(-1);
   const cpm = Number(byId('cpm-score').textContent);
-  const row = [list.length+1, seconds.toFixed(2), session.locked, session.errors, cpm];
+  const row = [list.length+1, seconds.toFixed(2), session.locked, session.errors, cpm, accuracy, session.pauses];
   const signed = n => n>0 ? '+'+n : String(n);
   byId('comparison').textContent = previous
-    ? `この教材の${row[0]}回目。前回との差　１分あたりの文字数 ${signed(cpm-previous[4])}字、誤入力 ${signed(session.errors-previous[3])}回。`
-    : '同じ教材でもう一度練習すると、速さと誤入力の変化を比べられます。記録はこのタブを閉じるか、再読み込みすると消えます。';
+    ? `この教材の${row[0]}回目。前回との差　速さ ${signed(cpm-previous[4])}字/分、誤入力 ${signed(session.errors-previous[3])}回、正確率 ${signed(Number((accuracy-previous[5]).toFixed(2)))}ポイント。`
+    : '「もう一度」で同じ教材の速さと正確率を比べられます。';
   list.push(row);
-  rounds.set(key,list);
+  rounds.set(key, { source, list });
   byId('save-practice').onclick = () => {
-    const csv = '回,秒,一致した文字数,誤入力の累計,１分あたりの文字数\r\n'+list.map(r=>r.join(',')).join('\r\n');
+    const csv = '回,秒,一致した文字数,誤入力の累計,１分あたりの文字数,正確率(%),中断回数\r\n'+list.map(r=>r.join(',')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
     a.download = key.replace(/\.md$/,'')+'-練習記録.csv';
@@ -335,21 +468,71 @@ function compareRound(seconds) {
   };
 }
 
+function updateReview() {
+  const { trouble, text, fullText } = session;
+  const review = byId('review');
+  const part = byId('practice-part');
+  part.hidden = true;
+  part.onclick = null;
+  if (!trouble.size) {
+    review.textContent = fullText ? 'この部分は誤入力なしです。次は全文で確かめましょう。' :
+      '誤入力はありません。次も正確率を保ちながら、1分あたりの文字数を比べましょう。';
+    return;
+  }
+  const [index, count] = [...trouble].sort(([a, x], [b, y]) => y - x || a - b)[0];
+  const char = text[index];
+  review.textContent = `次は${index + 1}字目の${punctuation[char] || '「' + describeCharacter(char) + '」'}に注意。ここでの誤入力は${count}回です。`;
+  // 入力した文や誤字は表示・保存せず、見本から前後の短い範囲を取り出す。
+  let begin = index;
+  let end = index + 1;
+  // 短い文なら文末で区切る。改行自体を直したときは前後も含める。
+  while (begin > 0 && index - begin < 8 && !['。','！','？','\n'].includes(text[begin - 1])) begin--;
+  while (end < text.length && end - index <= 8 && text[end] !== '\n' &&
+         !['。','！','？'].includes(text[end - 1])) end++;
+  if (char === '\n') {
+    begin = Math.max(0, index - 8);
+    end = Math.min(text.length, index + 9);
+  }
+  const phrase = document.createElement('p');
+  phrase.className = 'excerpt';
+  const mark = document.createElement('mark');
+  mark.textContent = describeCharacter(char);
+  const context = chars => chars.join('').replaceAll('\n', '↵').replaceAll('\t', '⇥');
+  phrase.append(context(text.slice(begin, index)), mark, context(text.slice(index + 1, end)));
+  review.append(phrase);
+  if (!fullText && end - begin < text.length) {
+    part.hidden = false;
+    part.onclick = () => start(text.slice(begin, end), text);
+  }
+  if (fullText) {
+    part.hidden = false;
+    part.textContent = '部分練習をもう一度';
+    part.onclick = () => start(text, fullText);
+  } else {
+    part.textContent = 'この部分だけ練習';
+  }
+}
+
 function finish() {
   session.done = true;
   clearInterval(intervalId);
-  const seconds = Math.max(0.01, (performance.now() - session.started) / 1000);
+  const seconds = Math.max(0.01, elapsedSeconds());
+  byId('pause-notice').hidden = true;
   updateTimer(seconds);
   field.disabled = true;
   const length = session.text.length;
   byId('total-chars').textContent = length;
   byId('correct-chars').textContent = session.locked;
   byId('error-chars').textContent = session.errors;
-  byId('accuracy-score').textContent = (100 * length / (length + session.errors)).toLocaleString('ja-JP', {maximumFractionDigits: 2}) + '%';
+  const accuracy = Number((100 * length / (length + session.errors)).toFixed(2));
+  byId('accuracy-score').textContent = accuracy + '%';
   byId('wpm-score').textContent = byId('real-time-wpm').textContent;
-  byId('cpm-score').textContent = Math.round(session.locked * 60 / seconds);
+  byId('cpm-score').textContent = byId('live-cpm').textContent;
+  byId('pause-count').textContent = session.pauses;
   byId('restart-btn').hidden = true;
-  compareRound(seconds);
+  byId('retry-btn').textContent = session.fullText ? '全文をもう一度' : 'もう一度';
+  compareRound(seconds, accuracy);
+  updateReview();
   score.hidden = false;
   byId('score-title').focus({ preventScroll: true });
   score.scrollIntoView({ block: 'nearest' });
@@ -357,36 +540,51 @@ function finish() {
 
 byId('select-error').addEventListener('click', () => {
   if (!session || session.done || composing || session.typed.length === session.locked) return;
-  const { typed, locked } = session;
+  const { typed, locked, correction } = session;
   // 教材はコードポイント単位、textarea の選択位置は UTF-16 単位。
   const start = typed.slice(0, locked).join('').length;
   field.focus();
-  field.setSelectionRange(start, start + typed[locked].length);
-  byId('guide-key-hint').textContent = '選んだ文字を見本どおりに打ち直してください。';
+  field.setSelectionRange(start, correction.shift === -1 ? start : start + typed[locked].length);
+  byId('guide-key-hint').textContent = correction.shift === -1 ? 'ここに見本の文字を入れてください。' :
+    correction.shift === 1 ? '選んだ文字を Backspace で消してください。' :
+    '選んだ文字を見本どおりに打ち直してください。';
 });
 
+// 最終 input より先に次の編集が始まる場合も、直前に確定した値を取りこぼさない。
+function flushCommit() {
+  if (session?.pendingCommit) onInput();
+}
+
 field.addEventListener('compositionstart', () => {
+  flushCommit();
+  if (!session || session.done) return;
   composing = true;
   byId('ime-indicator').hidden = false;
 });
 field.addEventListener('compositionend', () => {
+  if (!composing || !session || session.done) return;
   composing = false;
   byId('ime-indicator').hidden = true;
-  // ブラウザにより最後の input と compositionend の順序が違う。同じ値は onInput で除外。
-  const active = session;
-  setTimeout(() => { if (session === active) onInput(); }, 0);
+  // input が先に届いた場合の補完。別の変換や再挑戦には持ち越さない。
+  const token = Symbol();
+  session.pendingCommit = token;
+  setTimeout(() => { if (session?.pendingCommit === token) onInput(); }, 0);
 });
 field.addEventListener('input', onInput);
 for (const name of ['paste', 'drop']) field.addEventListener(name, event => event.preventDefault());
 field.addEventListener('beforeinput', event => {
+  if (!event.isComposing && event.inputType.startsWith('deleteContent')) flushCommit();
   if (['insertFromPaste', 'insertFromDrop', 'historyUndo', 'historyRedo'].includes(event.inputType)) event.preventDefault();
 });
 field.addEventListener('keydown', event => {
-  if (event.isComposing || composing || !session) return;
+  if (event.isComposing || composing || event.keyCode === 229 || !session) return;
+  flushCommit();
+  if (session.done) return;
   if (event.key === 'Backspace' && session.typed.length === session.locked) event.preventDefault();
   if (event.key !== 'Tab' || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
   if (session.text[session.locked] === '\t' &&
-      (session.typed.length === session.locked || field.selectionStart !== field.selectionEnd)) {
+      (session.typed.length === session.locked || field.selectionStart !== field.selectionEnd ||
+       (session.correction?.shift === -1 && field.selectionStart === session.typed.slice(0, session.locked).join('').length))) {
     event.preventDefault();
     field.setRangeText('\t', field.selectionStart, field.selectionEnd, 'end');
     onInput();
@@ -401,7 +599,7 @@ document.addEventListener('keydown', event => {
   if (!session || composing || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
   if (event.key === 'Escape' || event.key === 'F5') {
     event.preventDefault();
-    start(session.text);
+    start(session.text, session.fullText);
   }
 });
 
@@ -429,9 +627,14 @@ fileSelect.addEventListener('change', () => {
   byId('load-error').hidden = true;
 });
 byId('start-btn').addEventListener('click', loadPractice);
+byId('short-btn').addEventListener('click', () => {
+  fileSelect.value = shortFile;
+  loadPractice();
+});
 byId('reload-btn').addEventListener('click', loadChoices);
 byId('change-btn').addEventListener('click', changePractice);
-for (const id of ['retry-btn', 'restart-btn']) byId(id).addEventListener('click', () => start(session.text));
+byId('retry-btn').addEventListener('click', () => start(session.fullText || session.text));
+byId('restart-btn').addEventListener('click', () => start(session.text, session.fullText));
 byId('stats-toggle').addEventListener('click', event => {
   const grid = byId('stats-grid');
   grid.hidden = !grid.hidden;

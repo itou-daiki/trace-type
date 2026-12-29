@@ -1,11 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
+const { chromium, webkit } = require('playwright');
 const { readFile } = require('node:fs/promises');
 
 test('同じ教材で２回練習した記録', async t => {
-    const base = process.env.LESSON_URL || 'http://127.0.0.1:19022/';
-    const browser = await chromium.launch();
+    const base = process.env.LESSON_URL || process.env.BASE_URL || 'http://127.0.0.1:19022/';
+    const browser = await (process.env.BROWSER === 'webkit' ? webkit : chromium).launch();
     const p = await browser.newPage({viewport:{width:390,height:844}});
     const errors = [];
     p.on('pageerror',error=>errors.push(error.message));

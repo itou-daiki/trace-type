@@ -20,6 +20,10 @@
   <main>
     <section id="chooser" aria-labelledby="choose-title">
       <h2 id="choose-title"><span class="number">1</span><label for="file-select">練習テキストを選ぶ</label></h2>
+      <div id="short-practice" hidden>
+        <button id="short-btn" type="button">短文でスタート（23字）</button>
+        <span>初めての人は、変換・句読点・改行を2行で練習できます。</span>
+      </div>
       <div class="form-row">
         <select id="file-select" disabled aria-describedby="select-help">
           <option value="">テキストを選択してください</option>
@@ -34,7 +38,7 @@
 
     <section id="instructions" aria-labelledby="how-title">
       <h2 id="how-title"><span class="number">2</span>見本どおりに入力する</h2>
-      <p>スタートを押すと計測が始まります。マウスを使わずに、最後の文字まで正しく入力してみましょう。</p>
+      <p>スタートで計測開始。入力欄を離れると計測が止まり、戻ると続きから再開します。</p>
       <div class="lesson">
         <div>
           <h3>見本の読み方</h3>
@@ -49,7 +53,7 @@
             <div><dt>予測変換の候補を選ぶ</dt><dd><kbd>Tab</kbd></dd></div>
             <div><dt>最初からやり直す</dt><dd><kbd>Esc</kbd></dd></div>
           </dl>
-          <p class="hint">変換の操作は日本語入力の設定によって異なります。</p>
+          <p class="hint">日本語入力をオンにします。「し」は shi でも si でも、確定した文字が同じなら同じ結果です。操作は入力設定によって異なります。</p>
         </div>
       </div>
     </section>
@@ -77,9 +81,12 @@
         <strong id="guide-next-char"></strong>
         <span id="guide-char-width"></span>
         <span id="guide-key-hint"></span>
-        <span id="ime-indicator" hidden>変換中</span>
+        <span id="ime-indicator" role="status" hidden>変換中・確定後に採点</span>
       </div>
-      <label class="input-label" for="text-input">入力テキスト</label>
+      <div class="input-head">
+        <label class="input-label" for="text-input">入力テキスト</label>
+        <span id="pause-notice" role="status" hidden>一時停止中・欄に戻ると再開</span>
+      </div>
       <textarea id="text-input" disabled spellcheck="false" autocomplete="off" autocorrect="off"
         autocapitalize="off" aria-describedby="input-guide" placeholder="見本と同じ文字を入力"></textarea>
 
@@ -89,29 +96,31 @@
         <button id="stats-toggle" aria-controls="stats-grid" aria-expanded="true">計測値を隠す</button>
       </div>
       <dl class="stats" id="stats-grid">
-        <div><dt>経過時間</dt><dd><span id="timer">0.00</span> 秒</dd></div>
-        <div><dt>入力文字</dt><dd><span id="input-chars">0</span> 字</dd></div>
-        <div><dt>WPM</dt><dd id="real-time-wpm">0</dd></div>
-        <div><dt>クリック</dt><dd><span id="mouse-clicks">0</span> 回</dd></div>
+        <div><dt>計測時間</dt><dd><span id="timer">0.00</span> 秒</dd></div>
+        <div><dt>確定した文字</dt><dd><span id="input-chars">0</span> 字</dd></div>
+        <div><dt>速さ</dt><dd><span id="live-cpm">0</span> 字/分</dd></div>
+        <div><dt>誤入力の累計</dt><dd><span id="live-errors">0</span> 回</dd></div>
       </dl>
+      <p class="hint" id="extra-stats"><span>5字を1語に換算　<span id="real-time-wpm">0</span> WPM</span> <span>クリック <span id="mouse-clicks">0</span> 回</span></p>
       <section id="score-area" hidden aria-labelledby="score-title">
         <div class="session-head">
           <h2 id="score-title" tabindex="-1">タイピング結果</h2>
           <button id="retry-btn" class="primary">もう一度</button>
         </div>
         <dl class="stats result">
+          <div><dt>速さ（字/分）</dt><dd id="cpm-score"></dd></div>
           <div><dt>正確率</dt><dd id="accuracy-score"></dd></div>
-          <div><dt>WPM</dt><dd id="wpm-score"></dd></div>
-          <div><dt>CPM</dt><dd id="cpm-score"></dd></div>
-          <div><dt>総文字数</dt><dd id="total-chars"></dd></div>
-          <div><dt>一致した文字数</dt><dd id="correct-chars"></dd></div>
           <div><dt>誤入力の累計</dt><dd id="error-chars"></dd></div>
         </dl>
+        <p class="hint"><span id="correct-chars"></span> / <span id="total-chars"></span> 字が一致　<span id="wpm-score"></span> WPM　中断 <span id="pause-count"></span> 回</p>
         <p id="comparison"></p>
+        <div id="review"></div>
+        <button type="button" id="practice-part" hidden>この部分だけ練習</button>
         <button id="save-practice" type="button">同じ教材の練習記録をCSVで保存</button>
-        <p class="hint">正確率は、見本の文字数を「見本の文字数 ＋ 誤入力の累計」で割って求めます。間違えてから消した文字も誤入力に含めます。</p>
+        <p class="hint">CSVには全文を終えた回の数値だけが入ります。記録は再読み込みやタブを閉じると消えます。</p>
+        <p class="hint">正確率 ＝ 見本の文字数 ÷（見本の文字数 ＋ 誤入力の累計）× 100。確定後に直した誤りも数えます。</p>
       </section>
-      <p class="hint">CPM は1分あたりの文字数です。WPM は5文字を1語として換算します。改行と空白も1文字ずつ数えます。</p>
+      <p class="hint">速さは先頭から一致した文字数を1分あたりに換算します。改行と空白も各1字です。</p>
     </section>
   </main>
     <footer style="padding:12px 6px;text-align:center;font-size:12px;line-height:1.5">Created by Dit-Lab,(Daiki ITO)</footer>

@@ -86,6 +86,8 @@ header { min-height: 100px; padding: 1rem 0; border-bottom: 2px solid var(--ink)
 .hint, #load-error { margin-top: .75rem; }
 #load-error { color: var(--bad); }
 #chooser { padding: 1.8rem 0; border-bottom: 1px solid var(--rule); }
+#short-practice { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin-top: 1rem; align-items: center; font-size: .9rem; }
+#short-btn { border-color: var(--deep); }
 .number { display: inline-grid; place-items: center; width: 1.85rem; height: 1.85rem; font-size: 1rem; color: white; background: var(--blue); border-radius: 5px; }
 .form-row { display: flex; gap: 1rem; padding: 1.25rem; margin-top: 1rem; background: var(--soft); border-block: 1px solid var(--rule); }
 #file-select { flex: 1; height: 46px; padding-inline: .85rem; border: 1px solid var(--line); }
@@ -131,6 +133,10 @@ header { min-height: 100px; padding: 1rem 0; border-bottom: 2px solid var(--ink)
 #guide-next-char { color: var(--deep); font-size: 1.35rem; }
 #guide-key-hint kbd + kbd { margin-left: .2rem; }
 #ime-indicator { margin-left: auto; color: var(--deep); }
+.input-head { display: flex; justify-content: space-between; align-items: center; gap: .4rem; }
+#pause-notice { color: var(--deep); font-size: .85rem; font-weight: bold; }
+/* フォーカス移動の途中で下のボタンがずれないよう、停止中の案内の場所を確保する。 */
+#pause-notice[hidden] { display: inline !important; visibility: hidden; }
 .return-mark { color: var(--muted); }
 .typed-correct { color: var(--good); }
 .current-char { color: var(--deep); background: var(--mark); border-bottom: 3px solid var(--deep); }
@@ -144,9 +150,17 @@ header { min-height: 100px; padding: 1rem 0; border-bottom: 2px solid var(--ink)
 #guide-mismatch { color: var(--bad); font-weight: bold; font-size: 1.05rem; }
 #input-guide.error #guide-key-hint { color: var(--ink); font-size: .95rem; }
 #select-error { margin-top: .6rem; border-color: var(--deep); }
-#comparison { margin-block: .85rem; padding-left: .8rem; border-left: 4px solid var(--deep); }
+#comparison { margin-block: .65rem; }
+#review { margin: .8rem 0; padding-left: .85rem; border-left: 4px solid var(--deep); }
+#review .excerpt { font-size: 1.2rem; white-space: pre-wrap; }
+#review mark { background: var(--mark); color: var(--deep); font-weight: bold; border-bottom: 3px solid; }
+#practice-part { margin: 0 .5rem .5rem 0; border-color: var(--deep); }
+#extra-stats { display: flex; flex-wrap: wrap; gap: 0 1rem; }
+#stats-grid[hidden] + #extra-stats { display: none; }
 #score-area .result { margin-top: .6rem; }
-#score-area .result > div:first-child { background: var(--mark); }
+.stats.result > div { flex-direction: column; align-items: center; gap: 0; padding: .55rem .1rem; border: 0; }
+.stats.result > div + div { border-left: 1px solid var(--rule); }
+.result > div:nth-child(-n+2) { background: var(--mark); }
 .stats-head { margin: .5rem 0; }
 #stats-toggle { border: 0; min-height: 34px; padding: .2rem; }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-block: 1px solid var(--rule); }
@@ -189,8 +203,14 @@ header { min-height: 100px; padding: 1rem 0; border-bottom: 2px solid var(--ink)
   .stats > div:nth-child(even) { padding-left: .7rem; }
   .stats > div:nth-child(n+3) { border-top: 1px solid var(--rule); }
   .stats dt { font-size: .8rem; }
-  .result > div { flex-direction: column; align-items: center; }
+}
+@media (max-width: 900px) {
+  .stats.result { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .result dt { font-size: clamp(.72rem, 3.3vw, .875rem); }
+  .result dd { font-size: clamp(1.05rem, 5vw, 1.35rem); }
 }
 @media (max-width: 375px) {
   .preferences { width: 100%; justify-content: flex-end; }
+  #stats-grid > div { flex-direction: column; align-items: center; gap: 0; }
+  #extra-stats { font-size: .78rem; }
 }
