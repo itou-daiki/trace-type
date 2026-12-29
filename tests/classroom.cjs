@@ -2,6 +2,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { chromium, webkit } = require('playwright');
+const { readFileSync } = require('node:fs');
 const engine = process.env.BROWSER === 'webkit' ? webkit : chromium;
 let browser;
 before(async () => { browser = await engine.launch(); });
@@ -71,6 +72,7 @@ test('IMEの候補選択でEscapeを押してもリセットせず、確定し�
   assert.equal(await p.inputValue(input), 'a');
   await p.evaluate(() => {
     const field = document.querySelector('#text-input');
+    if (!(field instanceof HTMLTextAreaElement)) throw new Error('入力欄がありません');
     field.value = 'a感じ';
     field.dispatchEvent(new InputEvent('input', {isComposing:true}));
   });
@@ -153,11 +155,14 @@ test('キーボードで選択・開始し、実教材から別の教材へ移�
 });
 
 test('ChromeのIME入力中は未確定のまま、確定後だけ一致した文字にする', {skip: engine !== chromium}, async t => {
-  const p = await exercise(t, '漢字。');
+  const p = await exercise(t, '漢字。', 320);
+  const top = (await p.locator(input).boundingBox()).y;
   const client = await p.context().newCDPSession(p);
   await client.send('Input.imeSetComposition', { text:'かんじ', selectionStart:3, selectionEnd:3 });
   assert.equal(await p.textContent('#input-chars'), '0');
   assert.ok(await p.isVisible('#ime-indicator'));
+  assert.ok(await p.isHidden('#guide-next-char'));
+  assert.equal((await p.locator(input).boundingBox()).y, top);
   await client.send('Input.insertText', { text:'漢字' });
   await p.waitForFunction(() => document.querySelector('#input-chars').textContent === '2', null, {timeout:2000});
   await p.keyboard.insertText('。');
@@ -177,7 +182,6 @@ test('テーマは再読込後も保持し、計測欄は練習中に開閉で�
 });
 
 test('収録された全教材で正しく完了し、長文でもカーソルのある見本を表示する', async t => {
-  const { readFileSync } = require('node:fs');
   const { join } = require('node:path');
   const p = await open(t, '', 390);
   await p.waitForSelector('#file-select:enabled');
@@ -385,7 +389,7 @@ test('入力欄・タブ・ウィンドウの通知が重なっても中断は�
   await p.clock.fastForward(60000);
   assert.equal(await p.textContent('#timer'), stopped);
   await p.evaluate(() => {
-    delete document.hidden;
+    Reflect.deleteProperty(document, 'hidden');
     document.dispatchEvent(new Event('visibilitychange'));
     window.dispatchEvent(new Event('focus'));
   });
@@ -613,4 +617,237 @@ test('別文で直した読点を次に選べる。練習した拗音の結果�
   await p.keyboard.insertText(next);
   assert.equal(await p.textContent('#error-chars'), '0');
   assert.match(await p.innerText('#review'), /読点.*誤入力なし/);
+});
+
+const passage = 'ぎゅっと、手をつなぐ。\n　雲が動く。';
+
+async function correct(p, replacement) {
+  await p.keyboard.press('Tab');
+  await p.keyboard.press('Enter');
+  if (replacement) await p.keyboard.insertText(replacement);
+  else await p.keyboard.press('Backspace');
+}
+
+test('複合訂正：小書きの抜けと読点を別々に数え、以降の空白や濁点を残す', async t => {
+  const p = await exercise(t, passage, 320, true);
+  await p.clock.fastForward(8100);
+  await p.keyboard.insertText('き\u3099っと，手をつなぐ。\n　雲が動く。');
+  assert.equal(await p.textContent('#live-errors'), '2');
+  assert.deepEqual(await p.locator('#typing-container .typed-incorrect').allTextContents(), ['ゅ','、']);
+  assert.match(await p.textContent('#select-error'), /抜け/);
+  await correct(p, 'ゅ');
+  assert.equal(await p.inputValue(input), passage.replace('、','，'));
+  await correct(p, '，');
+  await p.clock.fastForward(8600);
+  await correct(p, '、');
+  assert.equal(await p.inputValue(input), passage);
+  assert.equal(await p.textContent('#timer'), '16.70');
+  assert.equal(await p.textContent('#error-chars'), '3');
+  assert.equal(await p.textContent('#accuracy-score'), '85.71%');
+  assert.match(await p.textContent('#review'), /5字目.*2回/);
+});
+
+test('複合訂正：誤字を同じ字で再確定した回だけ加算し、取消や二重通知は除く', async t => {
+  const p = await exercise(t, 'かぎ。');
+  await p.keyboard.insertText('かき。');
+  await correct(p, 'き');
+  assert.equal(await p.textContent('#live-errors'), '2');
+  for (const data of ['', 'き']) {
+    await p.click('#select-error');
+    await p.locator(input).evaluate((el, data) => {
+      el.dispatchEvent(new CompositionEvent('compositionstart'));
+      el.value = 'か候補。';
+      el.dispatchEvent(new InputEvent('input', {isComposing:true}));
+      el.value = 'かき。';
+      el.dispatchEvent(new CompositionEvent('compositionend', {data}));
+      el.dispatchEvent(new InputEvent('input'));
+      el.dispatchEvent(new InputEvent('input'));
+    }, data);
+    assert.equal(await p.textContent('#live-errors'), data ? '3' : '2');
+  }
+  await correct(p, 'き\u3099');
+  assert.equal(await p.textContent('#error-chars'), '3');
+});
+
+test('複合訂正：位置ずれを残したまま続けて確定しても余分・置換・抜けの3箇所だけ', async t => {
+  const p = await exercise(t, '𠮷田駅で電車を待つ。\n　ゆっくり歩く。');
+  for (const s of ['𠮷※田駅で','電車を持つ。','\n　ゆくり歩く。']) await p.keyboard.insertText(s);
+  assert.equal(await p.textContent('#live-errors'), '3');
+  assert.match(await p.textContent('#select-error'), /余分/);
+  await correct(p, '');
+  await correct(p, '待');
+  await correct(p, 'っ');
+  assert.equal(await p.textContent('#error-chars'), '3');
+  assert.equal(await p.inputValue(input), '𠮷田駅で電車を待つ。\n　ゆっくり歩く。');
+});
+
+test('長文往復：320pxの途中訂正で見本・入力欄が同時に見え、教材選択から復帰できる', async t => {
+  const text = '空に光が差し込んだ。\n　'.repeat(90) + '終わり。';
+  const p = await exercise(t, text, 320, true);
+  await p.setViewportSize({width:320,height:568});
+  await p.clock.fastForward(17000);
+  await p.keyboard.insertText(text.slice(0,620) + '※' + text.slice(621,680));
+  const visible = () => p.evaluate(() => ['#typing-container .typed-incorrect, #typing-container .current-char','#text-input'].every(sel => {
+    const r = document.querySelector(sel)?.getBoundingClientRect();
+    return r && r.top >= 0 && r.bottom <= innerHeight;
+  }));
+  assert.ok(await visible());
+  await p.keyboard.press('Tab');
+  await p.clock.fastForward(42000);
+  await p.keyboard.press('Enter');
+  assert.ok(await visible());
+  await p.keyboard.insertText(text[620]);
+  assert.ok(await visible());
+  await p.click('#change-btn');
+  await p.clock.fastForward(30000);
+  assert.ok(await p.isVisible('#resume-btn'));
+  await p.selectOption('#file-select',{index:2});
+  await p.click('#resume-btn');
+  assert.equal(await p.inputValue(input), text.slice(0,680));
+  assert.equal(await p.inputValue('#file-select'), '01_日田高RGB.md');
+  assert.ok(await visible());
+  await p.clock.fastForward(13000);
+  await p.keyboard.insertText(text.slice(680));
+  assert.equal(await p.textContent('#timer'), '30.00');
+  assert.equal(await p.textContent('#pause-count'), '2');
+  assert.equal(await p.textContent('#error-chars'), '1');
+});
+
+test('保存精度：表示秒数から速さを再計算でき、直近の全文の記録だけを並べる', async t => {
+  const p = await exercise(t, passage, 320, true);
+  for (const ms of [18152, 12000, 15000]) {
+    if (ms !== 18152) await p.click('#retry-btn');
+    await p.clock.fastForward(ms);
+    await p.keyboard.insertText(ms === 12000 ? passage.replace('手','目') : passage);
+    if (ms === 12000) await correct(p,'手');
+  }
+  const [download] = await Promise.all([p.waitForEvent('download'),p.click('#save-practice')]);
+  const rows = readFileSync(await download.path(),'utf8').trim().split(/\r?\n/).slice(1);
+  assert.deepEqual(rows, ['1,18.15,18,0,60,100,0','2,12.00,18,1,90,94.74,1','3,15.00,18,0,72,100,0']);
+  assert.equal(await p.locator('#recent tbody tr').count(), 3);
+  assert.match(await p.innerText('#recent'), /94.74%/);
+  await p.click('#try-another');
+  await p.keyboard.insertText((await p.textContent('#typing-container')).replaceAll('↵',''));
+  assert.ok(await p.isHidden('#recent'));
+  await p.click('#change-btn');
+  await p.selectOption('#file-select',{index:2});
+  await p.click('#start-btn');
+  await p.waitForSelector(input + ':enabled');
+  await p.keyboard.insertText(passage);
+  assert.ok(await p.isHidden('#recent'));
+  assert.doesNotMatch(await p.innerText('#comparison'),/回目/);
+});
+
+test('教材の見通し：選択中の文字数と冒頭だけを出し、遅く届いた前の教材で上書きしない', async t => {
+  const p = await open(t, '', 320);
+  let release = () => {};
+  const gate = new Promise(resolve => { release = () => resolve(undefined); });
+  t.after(release);
+  await p.route('**/Practice/*.md', async route => {
+    const slow = route.request().url().includes('/01_');
+    if (slow) await gate;
+    await route.fulfill({body:slow ? '誤った候補。' : '　雪が降る。\r\n𠮷田駅へ。\n'});
+  });
+  await p.focus('#file-select');
+  const arrived = p.waitForResponse(r => r.url().includes('/01_'), {timeout:5000});
+  await p.keyboard.press('ArrowDown');
+  await p.keyboard.press('ArrowDown');
+  await p.waitForSelector('#preview:not(:empty)', {timeout:3000});
+  release();
+  await (await arrived).finished();
+  assert.match(await p.innerText('#preview'), /12字.*2行.*雪が降る/);
+  assert.equal(await p.textContent('#timer'), '0.00');
+  await p.keyboard.press('Tab');
+  await p.keyboard.press('Enter');
+  await p.waitForSelector(input + ':enabled');
+  assert.equal(await p.locator('#typing-container span').count(), 12);
+});
+
+test('複合訂正：抜けた場所に誤字を入れた試行も数える', async t => {
+  const p = await exercise(t, 'しゃべる。');
+  await p.keyboard.insertText('しべる。');
+  await correct(p,'や');
+  assert.equal(await p.textContent('#live-errors'), '2');
+  await correct(p,'ゃ');
+  assert.equal(await p.textContent('#error-chars'), '2');
+  assert.match(await p.textContent('#review'), /2字目.*2回/);
+});
+
+test('キーだけで短文の開始・休止・復帰・誤字修正・再挑戦まで進める', async t => {
+  const p = await open(t, '', 390);
+  await p.waitForSelector('#file-select:enabled');
+  const key = k => p.keyboard.press(k);
+  const active = () => p.evaluate(() => document.activeElement?.id);
+  for (let i = 0; i < 6 && await active() !== 'file-select'; i++) await key('Tab');
+  assert.equal(await active(), 'file-select');
+  await key('Shift+Tab');
+  assert.equal(await active(), 'short-btn');
+  await key('Enter');
+  await p.waitForSelector(input + ':enabled');
+  await p.keyboard.insertText('しずかな朝');
+  for (const id of ['typing-container','restart-btn','change-btn']) {
+    await key('Shift+Tab');
+    assert.equal(await active(), id);
+  }
+  await key('Enter');
+  assert.equal(await active(), 'resume-btn');
+  await key('Enter');
+  assert.equal(await active(), 'text-input');
+  await p.keyboard.insertText('、鳥が鳴く。');
+  await key('Enter');
+  await p.keyboard.insertText('ちょうが花にとまつた。');
+  await correct(p,'っ');
+  assert.equal(await p.textContent('#pause-count'), '2');
+  assert.equal(await p.textContent('#error-chars'), '1');
+  await key('Tab');
+  await key('Enter');
+  assert.equal(await active(), 'text-input');
+  assert.equal(await p.inputValue(input), '');
+});
+
+test('長文往復：訂正する行と、訂正後に入力を続ける末尾が入力欄内に収まる', async t => {
+  const p = await exercise(t, '朝。\n'.repeat(90) + '終', 320);
+  const field = p.locator(input);
+  await p.keyboard.insertText('朝。\n'.repeat(50) + '昼。\n' + '朝。\n'.repeat(30));
+  await p.keyboard.press('Tab');
+  await p.keyboard.press('Enter');
+  const position = () => field.evaluate(el => {
+    const style = getComputedStyle(el);
+    const y = parseFloat(style.paddingTop) + 50 * parseFloat(style.lineHeight) - el.scrollTop;
+    return {visible:y >= -1 && y + parseFloat(style.lineHeight) <= el.clientHeight + 1,
+      tail:el.scrollHeight - el.clientHeight - el.scrollTop};
+  });
+  assert.ok((await position()).visible);
+  await p.keyboard.insertText('朝');
+  assert.ok((await position()).tail <= 1);
+});
+
+test('長い未確定候補：確定通知が入力より先でも、取消と確定前の訂正を誤入力にしない', async t => {
+  const line = '　学校で地球の温暖化について話し合った。\n発表は、金曜日。';
+  const p = await exercise(t, line, 390, true);
+  await p.clock.fastForward(9000);
+  await p.locator(input).evaluate((field, line) => {
+    const compose = (type, data) => field.dispatchEvent(new CompositionEvent(type, {data}));
+    const input = (value, isComposing) => {
+      field.value = value;
+      field.dispatchEvent(new InputEvent('input', {isComposing}));
+    };
+    compose('compositionstart','');
+    input('　がっこおでちきゅうのおんだんかについて', true);
+    input('　学校で地球の温暖化に就いて', true);
+    input('', true);
+    compose('compositionend','');
+    compose('compositionstart','');
+    input('　学校で地球の温暖化に就いてはなしあった。',true);
+    const final = line.split('\n')[0];
+    compose('compositionend',final);
+    field.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertText',data:final}));
+    input(final,false);
+    input(final,false);
+  }, line);
+  assert.equal(await p.textContent('#live-errors'), '0');
+  assert.equal(await p.textContent('#guide-next-char'), '↵');
+  await p.keyboard.press('Enter');
+  await p.keyboard.insertText('発表は、金曜日。');
+  assert.equal(await p.textContent('#accuracy-score'), '100%');
 });

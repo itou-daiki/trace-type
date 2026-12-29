@@ -20,16 +20,21 @@
   <main>
     <section id="chooser" aria-labelledby="choose-title">
       <h2 id="choose-title"><span class="number">1</span><label for="file-select">練習テキストを選ぶ</label></h2>
+      <div id="resume" hidden>
+        <button id="resume-btn" type="button"></button>
+        <p class="hint">新しくスタートすると、途中の入力は消えます。</p>
+      </div>
       <div id="short-practice" hidden>
         <button id="short-btn" type="button">短文でスタート（23字）</button>
         <span>初めての人は、変換・句読点・改行を2行で練習できます。</span>
       </div>
       <div class="form-row">
-        <select id="file-select" disabled aria-describedby="select-help">
+        <select id="file-select" disabled aria-describedby="preview select-help">
           <option value="">テキストを選択してください</option>
         </select>
         <button id="start-btn" class="primary" disabled>スタート</button>
       </div>
+      <p id="preview" role="status"></p>
       <p id="select-help" class="hint"><kbd>↑</kbd> <kbd>↓</kbd> で選択し、<kbd>Tab</kbd> でスタートに移動して <kbd>Enter</kbd> で開始します。</p>
       <p id="load-status" role="status">教材を読み込んでいます…</p>
       <p id="load-error" role="alert" hidden></p>
@@ -38,7 +43,7 @@
 
     <section id="instructions" aria-labelledby="how-title">
       <h2 id="how-title"><span class="number">2</span>見本どおりに入力する</h2>
-      <p>スタートで計測開始。入力欄を離れると計測が止まり、戻ると続きから再開します。</p>
+      <p>入力欄に移ると計測開始。欄を離れると止まり、戻ると続きから再開します。</p>
       <div class="lesson">
         <div>
           <h3>見本の読み方</h3>
@@ -112,8 +117,18 @@
           <div><dt>正確率</dt><dd id="accuracy-score"></dd></div>
           <div><dt>誤入力の累計</dt><dd id="error-chars"></dd></div>
         </dl>
-        <p class="hint"><span id="correct-chars"></span> / <span id="total-chars"></span> 字が一致　<span id="wpm-score"></span> WPM　中断 <span id="pause-count"></span> 回</p>
+        <p class="hint result-detail">
+          <span><span id="correct-chars"></span> / <span id="total-chars"></span> 字が一致</span>
+          <span><span id="duration"></span>秒</span>
+          <span>中断 <span id="pause-count"></span> 回</span>
+          <span><span id="wpm-score"></span> WPM</span>
+        </p>
         <p id="comparison"></p>
+        <table id="recent" hidden>
+          <caption>同じ教材の全文　直近3回</caption>
+          <thead><tr><th scope="col">回</th><th scope="col">字/分</th><th scope="col">正確率</th><th scope="col">誤入力</th><th scope="col">中断</th></tr></thead>
+          <tbody></tbody>
+        </table>
         <div id="review"></div>
         <button type="button" id="practice-part" hidden>この部分だけ練習</button>
         <button type="button" id="try-another" hidden></button>

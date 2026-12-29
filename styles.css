@@ -132,7 +132,14 @@ header { min-height: 100px; padding: 1rem 0; border-bottom: 2px solid var(--ink)
 #guide-label, #guide-char-width { color: var(--muted); }
 #guide-next-char { color: var(--deep); font-size: 1.35rem; }
 #guide-key-hint kbd + kbd { margin-left: .2rem; }
-#ime-indicator { margin-left: auto; color: var(--deep); }
+#ime-indicator { color: var(--deep); font-weight: bold; }
+/* 変換中は確定前の案内と入れ替え、狭い画面でも入力欄を押し下げない。 */
+#input-guide:has(#ime-indicator:not([hidden])) > :not(#ime-indicator) { display: none; }
+#input-guide:has(#ime-indicator:not([hidden])) ~ #select-error { visibility: hidden; }
+/* IMEが未確定部分を明るい色で強調しても、白い字の輪郭を保つ。 */
+[data-theme=dark] #input-guide:has(#ime-indicator:not([hidden])) ~ #text-input {
+  text-shadow: 0 0 2px var(--paper), 0 1px 1px var(--paper), -1px 0 1px var(--paper);
+}
 .input-head { display: flex; justify-content: space-between; align-items: center; gap: .4rem; }
 #pause-notice { color: var(--deep); font-size: .85rem; font-weight: bold; }
 /* フォーカス移動の途中で下のボタンがずれないよう、停止中の案内の場所を確保する。 */
@@ -160,6 +167,7 @@ header { min-height: 100px; padding: 1rem 0; border-bottom: 2px solid var(--ink)
 #extra-stats { display: flex; flex-wrap: wrap; gap: 0 1rem; }
 #stats-grid[hidden] + #extra-stats { display: none; }
 #score-area .result { margin-top: .6rem; }
+.result-detail { display: flex; flex-wrap: wrap; gap: 0 .9rem; }
 .stats.result > div { flex-direction: column; align-items: center; gap: 0; padding: .55rem .1rem; border: 0; }
 .stats.result > div + div { border-left: 1px solid var(--rule); }
 .result > div:nth-child(-n+2) { background: var(--mark); }
@@ -215,4 +223,31 @@ header { min-height: 100px; padding: 1rem 0; border-bottom: 2px solid var(--ink)
   .preferences { width: 100%; justify-content: flex-end; }
   #stats-grid > div { flex-direction: column; align-items: center; gap: 0; }
   #extra-stats { font-size: .78rem; }
+}
+
+#preview:not(:empty) { margin-top: .65rem; color: var(--deep); font-size: .92rem; }
+#resume { margin-top: .9rem; }
+#resume-btn { border-color: var(--deep); }
+#resume .hint { margin-top: .2rem; }
+#recent {
+  width: 100%;
+  max-width: 34rem;
+  margin: .8rem 0;
+  border-collapse: collapse;
+  text-align: right;
+  font-size: .9rem;
+  font-variant-numeric: tabular-nums;
+}
+#recent caption { text-align: left; font-weight: bold; }
+#recent :is(td, th) { padding: .16rem .55rem; border-bottom: 1px solid var(--rule); }
+#recent thead { color: var(--muted); }
+#recent tbody tr:last-child { background: var(--soft); font-weight: bold; }
+#session:has(#score-area:not([hidden])) :is(.stats-head, #stats-grid, #extra-stats, #input-guide) { display: none; }
+@media (max-width: 650px) {
+  #recent { font-size: .815rem; }
+  #recent :is(td, th) { padding: .18rem .2rem; }
+  #input-guide.error { margin-block: .3rem; padding: .3rem .5rem; }
+  #input-guide.error #guide-next-char { font-size: 1.05rem; }
+  #select-error { margin-top: .4rem; }
+  .session-head .actions { gap: .35rem; }
 }
