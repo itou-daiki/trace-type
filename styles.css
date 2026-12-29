@@ -153,8 +153,10 @@ header { min-height: 100px; padding: 1rem 0; border-bottom: 2px solid var(--ink)
 #comparison { margin-block: .65rem; }
 #review { margin: .8rem 0; padding-left: .85rem; border-left: 4px solid var(--deep); }
 #review .excerpt { font-size: 1.2rem; white-space: pre-wrap; }
+#review .excerpt span { color: var(--muted); font-weight: normal; margin-inline: -.15em; }
+#review .hint { margin-top: .15rem; }
 #review mark { background: var(--mark); color: var(--deep); font-weight: bold; border-bottom: 3px solid; }
-#practice-part { margin: 0 .5rem .5rem 0; border-color: var(--deep); }
+#practice-part, #try-another { margin: 0 .5rem .5rem 0; border-color: var(--deep); }
 #extra-stats { display: flex; flex-wrap: wrap; gap: 0 1rem; }
 #stats-grid[hidden] + #extra-stats { display: none; }
 #score-area .result { margin-top: .6rem; }

@@ -158,14 +158,16 @@ async function loadPractice() {
   }
 }
 
-function start(text, fullText = null) {
+function start(text, { fullText = null, checkTarget = null, retry = false } = {}) {
   clearInterval(intervalId);
   composing = false;
   byId('ime-indicator').hidden = true;
   byId('chooser').hidden = true;
   byId('instructions').hidden = true;
   byId('session').hidden = false;
-  byId('session-title').textContent = (fullText ? '部分練習　' : '') + fileSelect.selectedOptions[0].text;
+  byId('session-title').textContent = checkTarget
+    ? (retry ? '別の文に再挑戦' : '別の文で確認') + '（' + text.length + '字）'
+    : (fullText ? '部分練習　' : '') + fileSelect.selectedOptions[0].text;
   byId('restart-btn').hidden = false;
   score.hidden = true;
   field.value = '';
@@ -182,7 +184,7 @@ function start(text, fullText = null) {
   sample.replaceChildren(...nodes);
   sample.scrollTop = 0;
   session = { text, nodes, typed: [], locked: 0, errors: 0, clicks: 0, done: false,
-    fullText, trouble: new Map(), correction: null,
+    fullText, checkTarget, retry, commitEnds: [], trouble: new Map(), correction: null,
     elapsed: 0, runningSince: null, pauses: 0 };
   updateDisplay(0, 0);
   field.focus({ preventScroll: true });
@@ -245,7 +247,7 @@ function updateDisplay(from, oldLength) {
     const entered = typed[i + offset];
     node.classList.toggle('typed-correct', entered === text[i]);
     node.classList.toggle('typed-incorrect', entered !== undefined && entered !== text[i]);
-    node.classList.toggle('current-char', i === locked && i === typed.length);
+    node.classList.toggle('current-char', !session.checkTarget && i === locked && i === typed.length);
   }
   const target = nodes[locked] || nodes.at(-1);
   if (target) {
@@ -315,6 +317,13 @@ function updateGuide() {
   mismatch.textContent = mistake ? '入力　' + (punctuation[typed[locked]] || describeCharacter(typed[locked])) : '';
   byId('select-error').hidden = !mistake;
   byId('select-error').textContent = '最初の誤字を選択';
+  // 別文では入力前の文字やキーを教えず、確定後の修正は通常どおり支援する。
+  if (session.checkTarget && char && !mistake) {
+    byId('guide-label').textContent = '見本を見て入力（キーのヒントなし）';
+    byId('guide-next-char').textContent = '';
+    byId('guide-char-width').textContent = '';
+    return;
+  }
   byId('guide-label').textContent = !char ? '入力完了' : mistake ? '→　見本' : '次の文字';
   const blank = { '\n': '↵', ' ': '空白', '　': '空白', '\t': 'Tab' };
   byId('guide-next-char').textContent = char ? blank[char] || char : '';
@@ -403,6 +412,14 @@ function onInput(event) {
   while (suffix < Math.min(typed.length, next.length) - first &&
          typed[typed.length - 1 - suffix] === next[next.length - 1 - suffix]) suffix++;
   const insertedEnd = next.length - suffix;
+  if (session.checkTarget) {
+    // 残っている文字にだけ、確定した範囲の末尾を対応させる。
+    // 途中で挿入・削除しても、後続の文字と一緒に印が移動する。
+    const ends = session.commitEnds;
+    const added = Array(insertedEnd - first).fill(false);
+    if (added.length) added[added.length - 1] = true;
+    session.commitEnds = ends.slice(0, first).concat(added, ends.slice(typed.length - suffix));
+  }
   while (session.locked < text.length && next[session.locked] === text[session.locked]) session.locked++;
   const complete = session.locked === text.length;
   const correction = complete ? null : findCorrection(text, next, session.locked);
@@ -440,7 +457,81 @@ function updateTimer(seconds) {
 }
 
 const rounds = new Map();
+// 別文は見本の文字から選ぶ。元の教材やこのページですでに出した文は除く。
+const checkTexts = [
+  'あっという間に日が暮れた。',
+  '雨がやんだら、庭に出よう。',
+  '図書室で、地図を広げた。',
+  '朝の駅で、友達と待ち合わせた。',
+  '小鳥が電線に止まる。\n遠くで鐘が鳴る。',
+  'しおりを本にはさんだ。',
+  'ちょうど今、バスが来た。',
+  '花の数を一つずつ調べる。',
+  'ゆっくり坂を上った。',
+  '青い空に白い雲が浮かぶ。\n風が少し強い。',
+  '　校庭で、種をまきました。',
+  '　毎朝、気温を記録する。',
+  '大きな声で「おはよう」と言う。',
+  '今日は何曜日ですか？',
+  '日田のまちを歩いてみよう！',
+  '色の三原色をRGBで表す。',
+  'A班とB班のデータを比べる。',
+  '写真の名前は「春 01」です。',
+  '調査の結果を表にまとめる。',
+  '資料を読み、研究の問いを決める。',
+  '情報を集めて、仮説を検証する。',
+  '有効な回答は全体の80%です。'
+];
+const shownChecks = new Set();
+
+function focusAt(text, index) {
+  const char = text[index];
+  if (!char) return null;
+  // 例文にない字を単独で変換するのは難しい。見本の短い漢字・カタカナ・英数字の
+  // 連続は一緒に引用する。長い文字列や記号は指定位置の1字だけを使う。
+  const script = [/\p{Script=Han}/u, /[ァ-ヺー]/u, /[A-Za-z0-9]/].find(re => re.test(char));
+  let from = index;
+  let to = index + 1;
+  if (script) {
+    while (from > 0 && script.test(text[from - 1])) from--;
+    while (to < text.length && script.test(text[to])) to++;
+  }
+  return { char, word: to - from <= 8 ? text.slice(from, to).join('') : char };
+}
+
+function focusLabel(char) {
+  return punctuation[char] || '「' + describeCharacter(char) + '」';
+}
+
+function offerCheck(target) {
+  const button = byId('try-another');
+  button.hidden = true;
+  button.onclick = null;
+  if (!target) return;
+  const original = session.fullText || session.text;
+  const source = original.join('');
+  const choices = checkTexts.filter(line => line.includes(target.char) && !source.includes(line));
+  if (!choices.length) {
+    const quote = 'カードに「' + target.word + '」と書いた。';
+    if (!source.includes(quote)) choices.push(quote);
+  }
+  const next = choices.find(line => !shownChecks.has(line));
+  if (!next) return;
+  button.hidden = false;
+  const chars = Array.from(next);
+  button.textContent = focusLabel(target.char) + 'を別の文で試す（' + chars.length + '字）';
+  button.onclick = () => {
+    shownChecks.add(next);
+    start(chars, { fullText: original, checkTarget: target });
+  };
+}
+
 function compareRound(seconds, accuracy) {
+  byId('save-practice').textContent = session.fullText ? '元の全文の記録をCSVで保存' : '同じ教材の練習記録をCSVで保存';
+  if (session.checkTarget) {
+    byId('comparison').textContent = '別の文の結果は、元の全文の比較とCSVに含めません。';
+    return;
+  }
   if (session.fullText) {
     byId('comparison').textContent = '部分練習は前回との比較やCSVには含めません。「全文をもう一度」で戻れます。';
     return;
@@ -457,7 +548,7 @@ function compareRound(seconds, accuracy) {
     ? `この教材の${row[0]}回目。前回との差　速さ ${signed(cpm-previous[4])}字/分、誤入力 ${signed(session.errors-previous[3])}回、正確率 ${signed(Number((accuracy-previous[5]).toFixed(2)))}ポイント。`
     : '「もう一度」で同じ教材の速さと正確率を比べられます。';
   list.push(row);
-  rounds.set(key, { source, list });
+  rounds.set(key, { source, list, target: saved?.source === source ? saved.target : null });
   byId('save-practice').onclick = () => {
     const csv = '回,秒,一致した文字数,誤入力の累計,１分あたりの文字数,正確率(%),中断回数\r\n'+list.map(r=>r.join(',')).join('\r\n');
     const a = document.createElement('a');
@@ -468,20 +559,66 @@ function compareRound(seconds, accuracy) {
   };
 }
 
+function reviewCheck(review, index) {
+  const { checkTarget, trouble, text, commitEnds } = session;
+  const count = text.reduce((total, char, i) => total + (char === checkTarget.char ? trouble.get(i) || 0 : 0), 0);
+  const label = focusLabel(checkTarget.char);
+  review.textContent = label + 'の位置は' + (count ? '誤入力' + count + '回です。' : '誤入力なしです。');
+  if (index !== undefined && text[index] !== checkTarget.char) {
+    review.append(`次は${index + 1}字目の${focusLabel(text[index])}に注意。`);
+  }
+
+  const phrase = document.createElement('p');
+  phrase.className = 'excerpt';
+  text.forEach((char, i) => {
+    const shown = char === '\n' ? '↵' : char;
+    if (trouble.has(i)) {
+      const mark = document.createElement('mark');
+      mark.textContent = describeCharacter(char);
+      phrase.append(mark);
+    } else {
+      phrase.append(shown);
+    }
+    if (commitEnds[i] && i < text.length - 1) {
+      const divider = document.createElement('span');
+      divider.textContent = '｜';
+      divider.setAttribute('aria-label', 'ここで確定');
+      phrase.append(divider);
+    }
+  });
+  const legend = document.createElement('p');
+  legend.className = 'hint';
+  const notes = [];
+  if (phrase.querySelector('span')) notes.push('｜は確定した位置');
+  if (trouble.size) notes.push('下線は誤入力の位置');
+  legend.textContent = notes.length ? notes.join('、') + 'です。' : '途中の確定位置はありません。';
+  review.append(phrase, legend);
+}
+
 function updateReview() {
-  const { trouble, text, fullText } = session;
+  const { trouble, text, fullText, checkTarget } = session;
   const review = byId('review');
   const part = byId('practice-part');
   part.hidden = true;
   part.onclick = null;
-  if (!trouble.size) {
-    review.textContent = fullText ? 'この部分は誤入力なしです。次は全文で確かめましょう。' :
-      '誤入力はありません。次も正確率を保ちながら、1分あたりの文字数を比べましょう。';
+  const [index, count] = [...trouble].sort(([a, x], [b, y]) => y - x || a - b)[0] || [];
+  if (checkTarget) {
+    reviewCheck(review, index);
+    offerCheck(trouble.size ? focusAt(text, index) : checkTarget);
     return;
   }
-  const [index, count] = [...trouble].sort(([a, x], [b, y]) => y - x || a - b)[0];
+  const record = rounds.get(fileSelect.value);
+  if (!trouble.size) {
+    offerCheck(record.target || focusAt(text, text.findIndex(char => char === '、' || char === '。')));
+    review.textContent = (fullText ? 'この部分は' : '全文で') + '誤入力なしです。' +
+      (byId('try-another').hidden ? 'もう一度、全文で速さと正確率を比べましょう。' : '別の文でも確かめてみましょう。');
+    return;
+  }
   const char = text[index];
-  review.textContent = `次は${index + 1}字目の${punctuation[char] || '「' + describeCharacter(char) + '」'}に注意。ここでの誤入力は${count}回です。`;
+  const target = focusAt(text, index);
+  if (!fullText) record.target = target;
+  offerCheck(target);
+  review.textContent = `次は${index + 1}字目の${focusLabel(char)}に注意。ここでの誤入力は${count}回です。`;
   // 入力した文や誤字は表示・保存せず、見本から前後の短い範囲を取り出す。
   let begin = index;
   let end = index + 1;
@@ -502,12 +639,12 @@ function updateReview() {
   review.append(phrase);
   if (!fullText && end - begin < text.length) {
     part.hidden = false;
-    part.onclick = () => start(text.slice(begin, end), text);
+    part.onclick = () => start(text.slice(begin, end), { fullText: text });
   }
   if (fullText) {
     part.hidden = false;
     part.textContent = '部分練習をもう一度';
-    part.onclick = () => start(text, fullText);
+    part.onclick = () => start(text, { fullText });
   } else {
     part.textContent = 'この部分だけ練習';
   }
@@ -530,7 +667,9 @@ function finish() {
   byId('cpm-score').textContent = byId('live-cpm').textContent;
   byId('pause-count').textContent = session.pauses;
   byId('restart-btn').hidden = true;
-  byId('retry-btn').textContent = session.fullText ? '全文をもう一度' : 'もう一度';
+  byId('score-title').textContent = session.checkTarget
+    ? (session.retry ? '別の文の再挑戦結果' : '別の文の結果') : 'タイピング結果';
+  byId('retry-btn').textContent = session.checkTarget ? '元の全文に戻る' : session.fullText ? '全文をもう一度' : 'もう一度';
   compareRound(seconds, accuracy);
   updateReview();
   score.hidden = false;
@@ -595,11 +734,30 @@ field.addEventListener('keydown', event => {
   }
 });
 
+function restart() {
+  const { text, fullText, checkTarget } = session;
+  start(text, { fullText, checkTarget, retry: true });
+}
+
+// ボタンをTab移動の対象にしない環境でも、結果欄の操作を順に選べるようにする。
+// 先頭のShift+Tabと末尾のTabはブラウザに任せ、外へ移動できるようにする。
+score.addEventListener('keydown', event => {
+  if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+  const buttons = [...score.querySelectorAll('button:enabled:not([hidden])')];
+  const index = buttons.indexOf(event.target);
+  if (index < 0 && event.target !== byId('score-title')) return;
+  const next = buttons[index + (event.shiftKey ? -1 : 1)];
+  if (next) {
+    event.preventDefault();
+    next.focus();
+  }
+});
+
 document.addEventListener('keydown', event => {
   if (!session || composing || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
   if (event.key === 'Escape' || event.key === 'F5') {
     event.preventDefault();
-    start(session.text, session.fullText);
+    restart();
   }
 });
 
@@ -634,7 +792,7 @@ byId('short-btn').addEventListener('click', () => {
 byId('reload-btn').addEventListener('click', loadChoices);
 byId('change-btn').addEventListener('click', changePractice);
 byId('retry-btn').addEventListener('click', () => start(session.fullText || session.text));
-byId('restart-btn').addEventListener('click', () => start(session.text, session.fullText));
+byId('restart-btn').addEventListener('click', restart);
 byId('stats-toggle').addEventListener('click', event => {
   const grid = byId('stats-grid');
   grid.hidden = !grid.hidden;
