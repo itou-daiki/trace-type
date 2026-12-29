@@ -135,7 +135,18 @@ header { min-height: 100px; padding: 1rem 0; border-bottom: 2px solid var(--ink)
 .typed-correct { color: var(--good); }
 .current-char { color: var(--deep); background: var(--mark); border-bottom: 3px solid var(--deep); }
 .typed-incorrect { color: var(--bad); background: var(--warning); text-decoration: underline wavy; }
-#input-guide.error :is(#guide-label, #guide-next-char, #guide-key-hint) { color: var(--bad); }
+#input-guide.error {
+  border-left: 4px solid var(--bad);
+  margin-block: .5rem;
+  padding: .55rem .8rem;
+  background: var(--soft);
+}
+#guide-mismatch { color: var(--bad); font-weight: bold; font-size: 1.05rem; }
+#input-guide.error #guide-key-hint { color: var(--ink); font-size: .95rem; }
+#select-error { margin-top: .6rem; border-color: var(--deep); }
+#comparison { margin-block: .85rem; padding-left: .8rem; border-left: 4px solid var(--deep); }
+#score-area .result { margin-top: .6rem; }
+#score-area .result > div:first-child { background: var(--mark); }
 .stats-head { margin: .5rem 0; }
 #stats-toggle { border: 0; min-height: 34px; padding: .2rem; }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-block: 1px solid var(--rule); }
@@ -170,7 +181,13 @@ header { min-height: 100px; padding: 1rem 0; border-bottom: 2px solid var(--ink)
   #typing-container { height: clamp(7rem, 22dvh, 13rem); }
   #text-input { height: clamp(5.5rem, 14dvh, 9rem); }
   #input-guide { gap: .5rem; font-size: .8rem; }
+  #input-guide.error { row-gap: .15rem; }
+  #input-guide.error #guide-key-hint { flex-basis: 100%; font-size: .875rem; }
+  #select-error { width: 100%; }
   .stats > div { padding: .55rem .3rem; }
+  .stats > div:nth-child(odd) { padding-right: .7rem; border-right: 1px solid var(--rule); }
+  .stats > div:nth-child(even) { padding-left: .7rem; }
+  .stats > div:nth-child(n+3) { border-top: 1px solid var(--rule); }
   .stats dt { font-size: .8rem; }
   .result > div { flex-direction: column; align-items: center; }
 }

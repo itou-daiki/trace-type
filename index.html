@@ -39,7 +39,7 @@
         <div>
           <h3>見本の読み方</h3>
           <p class="example" aria-label="入力例　情報を、まで入力済み。次は、あ"><span class="typed-correct">情報を</span><span class="current-char">あ</span>つめる<span class="return-mark">↵</span></p>
-          <p>緑は入力済み、青は次の文字です。<br>赤い下線が出たら、<kbd>Backspace</kbd> で間違えた文字を消します。</p>
+          <p>緑は入力済み、青は次の文字です。<br>末尾の誤字は <kbd>Backspace</kbd> で消します。途中の誤字は「最初の誤字を選択」で打ち直せます。</p>
         </div>
         <div>
           <h3>キーボード操作</h3>
@@ -72,6 +72,7 @@
       <div id="typing-container" tabindex="0" role="region" aria-label="見本テキスト"></div>
 
       <div id="input-guide">
+        <span id="guide-mismatch" hidden></span>
         <span id="guide-label">次の文字</span>
         <strong id="guide-next-char"></strong>
         <span id="guide-char-width"></span>
@@ -82,6 +83,7 @@
       <textarea id="text-input" disabled spellcheck="false" autocomplete="off" autocorrect="off"
         autocapitalize="off" aria-describedby="input-guide" placeholder="見本と同じ文字を入力"></textarea>
 
+      <button id="select-error" type="button" hidden>最初の誤字を選択</button>
       <div class="stats-head">
         <span id="counts"></span>
         <button id="stats-toggle" aria-controls="stats-grid" aria-expanded="true">計測値を隠す</button>
@@ -97,8 +99,6 @@
           <h2 id="score-title" tabindex="-1">タイピング結果</h2>
           <button id="retry-btn" class="primary">もう一度</button>
         </div>
-        <p class="hint" id="comparison"></p>
-        <button id="save-practice" type="button">同じ教材の練習記録をCSVで保存</button>
         <dl class="stats result">
           <div><dt>正確率</dt><dd id="accuracy-score"></dd></div>
           <div><dt>WPM</dt><dd id="wpm-score"></dd></div>
@@ -107,6 +107,8 @@
           <div><dt>一致した文字数</dt><dd id="correct-chars"></dd></div>
           <div><dt>誤入力の累計</dt><dd id="error-chars"></dd></div>
         </dl>
+        <p id="comparison"></p>
+        <button id="save-practice" type="button">同じ教材の練習記録をCSVで保存</button>
         <p class="hint">正確率は、見本の文字数を「見本の文字数 ＋ 誤入力の累計」で割って求めます。間違えてから消した文字も誤入力に含めます。</p>
       </section>
       <p class="hint">CPM は1分あたりの文字数です。WPM は5文字を1語として換算します。改行と空白も1文字ずつ数えます。</p>

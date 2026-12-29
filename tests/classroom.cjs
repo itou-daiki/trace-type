@@ -213,3 +213,24 @@ test('1分で5文字なら1 WPM、完了後に時計は動かない', async t =>
   await page.clock.fastForward(1_000);
   assert.equal(await page.textContent('#timer'), time);
 });
+
+test('途中の誤字だけを選び、補助漢字・後続の一致部分・誤入力の記録を残す', async t => {
+  const p = await exercise(t, '𠮷　あいう。', 390);
+  await p.keyboard.insertText('𠮷 あいう');
+  assert.equal(await p.textContent('#counts'), '1 / 6 字が一致');
+  assert.match(await p.innerText('#input-guide'), /半角空白/);
+  assert.match(await p.innerText('#input-guide'), /全角空白/);
+  await p.keyboard.press('Tab');
+  assert.ok(await p.locator('#select-error').evaluate(el => el === document.activeElement));
+  await p.keyboard.press('Enter');
+  assert.deepEqual(await p.locator(input).evaluate(el => [el.selectionStart, el.selectionEnd]), [2, 3]);
+  await p.keyboard.insertText('　');
+  assert.equal(await p.inputValue(input), '𠮷　あいう');
+  assert.equal(await p.textContent('#counts'), '5 / 6 字が一致');
+  await p.keyboard.insertText('。');
+  assert.equal(await p.textContent('#error-chars'), '1');
+  assert.equal(await p.textContent('#accuracy-score'), '85.71%');
+  await p.click('#retry-btn');
+  assert.equal(await p.inputValue(input), '');
+  assert.ok(await p.isHidden('#select-error'));
+});

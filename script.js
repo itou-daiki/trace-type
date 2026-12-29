@@ -226,6 +226,11 @@ function updateDisplay(from, oldLength) {
   updateGuide();
 }
 
+function describeCharacter(char) {
+  const special = { '\n': '改行 ↵', ' ': '半角空白', '　': '全角空白', '\t': 'Tab' };
+  return special[char] || char;
+}
+
 function updateGuide() {
   const { text, typed, locked } = session;
   const char = text[locked];
@@ -233,14 +238,26 @@ function updateGuide() {
   const hint = byId('guide-key-hint');
   hint.replaceChildren();
   byId('input-guide').classList.toggle('error', mistake);
-  byId('guide-label').textContent = !char ? '入力完了' : mistake ? '直す文字' : '次の文字';
+  const mismatch = byId('guide-mismatch');
+  mismatch.hidden = !mistake;
+  mismatch.textContent = mistake ? '入力　' + describeCharacter(typed[locked]) : '';
+  byId('select-error').hidden = !mistake;
+  byId('guide-label').textContent = !char ? '入力完了' : mistake ? '→　見本' : '次の文字';
   const blank = { '\n': '↵', ' ': '空白', '　': '空白', '\t': 'Tab' };
   byId('guide-next-char').textContent = char ? blank[char] || char : '';
   byId('guide-char-width').textContent = !char || char === '\n' || char === '\t' ? '' :
     /^[\x00-\x7f\uff61-\uff9f]$/.test(char) ? '半角' : '全角';
   if (!char) return;
+  if (mistake) {
+    byId('guide-next-char').textContent = describeCharacter(char);
+    if ([' ', '　'].includes(char)) byId('guide-char-width').textContent = '';
+    hint.textContent = typed.length === locked + 1
+      ? '末尾の誤字は Backspace で消せます。'
+      : 'Tab → Enter で誤字を選び、打ち直せます。';
+    return;
+  }
   const keyChar = char === '　' ? char : char.normalize('NFKC');
-  const keys = mistake ? ['Backspace'] : jisKeyMap[keyChar] || jisKeyMap[char];
+  const keys = jisKeyMap[keyChar] || jisKeyMap[char];
   if (!keys) {
     hint.textContent = '読みを入力して変換';
     return;
@@ -251,7 +268,6 @@ function updateGuide() {
     kbd.textContent = key;
     hint.append(kbd);
   });
-  if (mistake) hint.append(' で消して入力し直します');
 }
 
 function onInput(event) {
@@ -280,6 +296,10 @@ function onInput(event) {
   session.errors += errors;
   session.typed = next;
   while (session.locked < next.length && next[session.locked] === text[session.locked]) session.locked++;
+  // 途中の誤字を直して後続も一致したら、次の入力は一致済みの末尾から始める。
+  if (session.locked === next.length && field.selectionStart !== field.value.length) {
+    field.setSelectionRange(field.value.length, field.value.length);
+  }
   updateDisplay(locked, typed.length);
   if (session.locked === text.length) finish();
   if (inserted.length) {
@@ -335,6 +355,16 @@ function finish() {
   score.scrollIntoView({ block: 'nearest' });
 }
 
+byId('select-error').addEventListener('click', () => {
+  if (!session || session.done || composing || session.typed.length === session.locked) return;
+  const { typed, locked } = session;
+  // 教材はコードポイント単位、textarea の選択位置は UTF-16 単位。
+  const start = typed.slice(0, locked).join('').length;
+  field.focus();
+  field.setSelectionRange(start, start + typed[locked].length);
+  byId('guide-key-hint').textContent = '選んだ文字を見本どおりに打ち直してください。';
+});
+
 field.addEventListener('compositionstart', () => {
   composing = true;
   byId('ime-indicator').hidden = false;
@@ -354,10 +384,16 @@ field.addEventListener('beforeinput', event => {
 field.addEventListener('keydown', event => {
   if (event.isComposing || composing || !session) return;
   if (event.key === 'Backspace' && session.typed.length === session.locked) event.preventDefault();
-  if (event.key === 'Tab' && !event.shiftKey && session.text[session.locked] === '\t') {
+  if (event.key !== 'Tab' || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (session.text[session.locked] === '\t' &&
+      (session.typed.length === session.locked || field.selectionStart !== field.selectionEnd)) {
     event.preventDefault();
     field.setRangeText('\t', field.selectionStart, field.selectionEnd, 'end');
     onInput();
+  } else if (session.typed.length > session.locked) {
+    // Tab でボタンに移らない端末でも、案内どおり誤字を選べるようにする。
+    event.preventDefault();
+    byId('select-error').focus();
   }
 });
 
@@ -377,6 +413,11 @@ document.addEventListener('click', event => {
 // 端末によっては矢印キーだけで選択が確定しないため、案内どおり上下で選べるようにする。
 fileSelect.addEventListener('keydown', event => {
   if (event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
+  if (event.key === 'Tab' && !event.shiftKey && !byId('start-btn').disabled) {
+    event.preventDefault();
+    byId('start-btn').focus();
+    return;
+  }
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
   event.preventDefault();
   const index = fileSelect.selectedIndex + (event.key === 'ArrowDown' ? 1 : -1);
