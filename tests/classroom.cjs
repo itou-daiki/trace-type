@@ -851,3 +851,100 @@ test('長い未確定候補：確定通知が入力より先でも、取消と�
   await p.keyboard.insertText('発表は、金曜日。');
   assert.equal(await p.textContent('#accuracy-score'), '100%');
 });
+
+test('見本を読み返してTabで復帰したら、次の位置と入力欄を一緒に見られる', async t => {
+  const p = await exercise(t, '通学路には、白い花が咲いている。\n'.repeat(54), 390, true);
+  await p.clock.fastForward(16000);
+  await p.keyboard.insertText('通学路には、白い花が咲いている。\n'.repeat(25));
+  await p.keyboard.press('Shift+Tab');
+  await p.locator('#typing-container').evaluate(el => { el.scrollTop = 0; });
+  await p.locator(input).evaluate(el => { el.scrollTop = 0; });
+  await p.clock.fastForward(32000);
+  await p.keyboard.press('Tab');
+  assert.ok(await p.locator('#typing-container .current-char').evaluate(el => {
+    const next = el.getBoundingClientRect(), sample = el.parentElement.getBoundingClientRect();
+    return sample.top <= next.top && sample.bottom >= next.bottom;
+  }));
+  assert.equal(await p.textContent('#timer'), '16.00');
+  assert.equal(await p.evaluate(() => document.activeElement?.id), 'text-input');
+  const tail = () => p.locator(input).evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+  assert.ok(await tail() <= 1);
+  await p.setViewportSize({width:320,height:568});
+  await p.clock.runFor(60);
+  assert.ok(await tail() <= 1);
+  await p.keyboard.insertText('通学路には、白い花が咲いている。\n'.repeat(4));
+  assert.ok(await tail() <= 1);
+});
+
+test('次の位置と小さい仮名を示し、変換中・訂正中・別文ではキーを教えない', async t => {
+  const p = await exercise(t, 'ちょうど、雨がやんだ。\n空を見る。', 320);
+  assert.deepEqual(await p.locator('#typing-container [aria-current="true"]').allTextContents(), ['ち']);
+  assert.match(await p.innerText('#guide-key-hint'), /cho.*tyo/);
+  const keys = p.locator('#keyboard .lit');
+  assert.deepEqual((await keys.allTextContents()).sort(), ['C', 'H', 'O']);
+  await p.dispatchEvent(input, 'compositionstart');
+  assert.ok(await p.isHidden('#keyboard'));
+  await p.dispatchEvent(input, 'compositionend', { data:'' });
+  await p.keyboard.insertText('ちようど、雨がやんだ。\n空を見る。');
+  assert.ok(await p.isHidden('#keyboard'));
+  assert.equal(await p.textContent('#typing-container [aria-current="true"]'), 'ょ');
+  assert.match(await p.innerText('#input-guide'), /小さい/);
+  await correct(p, 'ょ');
+  assert.ok(await p.isVisible('#review mark'));
+  await p.click('#practice-part');
+  assert.equal(await p.textContent('#typing-container .practice-target'), 'ょ');
+  await p.keyboard.insertText((await p.locator('#typing-container span').allTextContents()).join(''));
+  await p.click('#try-another');
+  assert.ok(await p.isHidden('#keyboard'));
+  assert.equal(await p.locator('#typing-container [aria-current]').count(), 0);
+});
+
+test('全文の前回差を指標ごとに表示し、別文や部分練習に持ち越さない', async t => {
+  const p = await exercise(t, '今日は雨。\n明日は晴れ。', 390, true);
+  await p.clock.fastForward(24000);
+  await p.keyboard.insertText('今日は雨。\n明日は晴れ。');
+  await p.click('#retry-btn');
+  await p.clock.fastForward(12000);
+  await p.keyboard.insertText('今日は雪。\n明日は晴れ。');
+  await correct(p, '雨');
+  assert.equal(await p.locator('[data-delta]').count(), 3);
+  assert.match(await p.textContent('[data-delta="speed"]'), /\+30/);
+  assert.match(await p.textContent('[data-delta="errors"]'), /\+1回/);
+  assert.match(await p.textContent('[data-delta="accuracy"]'), /-7.69/);
+  assert.equal(await p.evaluate(() => window.scrollY), 0);
+  await p.click('#practice-part');
+  await p.keyboard.insertText('今日は雨。');
+  assert.equal(await p.locator('[data-delta]:visible').count(), 0);
+  assert.match(await p.innerText('#comparison'), /部分練習/);
+});
+
+test('確定と同時に速さを更新し、促音の訂正時も小さい文字と分かる', async t => {
+  const p = await exercise(t, '青空に、ぱっと花が咲く。', 390, true);
+  await p.clock.fastForward(6000);
+  await p.keyboard.insertText('青空に');
+  assert.equal(await p.textContent('#live-cpm'), '30');
+  await p.keyboard.insertText('、ぱつと花が咲く。');
+  assert.match(await p.innerText('#input-guide'), /小さい/);
+  await correct(p, 'っ');
+  assert.match(await p.innerText('#review'), /小さい「っ」/);
+});
+
+test('長文の結果から直した位置を開き、再挑戦では印を消す', async t => {
+  const left = '雪がとけました。\n'.repeat(45);
+  const p = await exercise(t, left + 'ちょっと、休もう。\n' + left + '春。', 390);
+  await p.keyboard.insertText(left + 'ちよっと，休もう。\n' + left + '春。');
+  await correct(p, 'ょ');
+  await correct(p, '、');
+  await p.click('#show-text');
+  const repairs = p.locator('#typing-container .repaired');
+  assert.deepEqual(await repairs.allTextContents(), ['ょ', '、']);
+  assert.ok(await repairs.first().evaluate(el => {
+    const sample = el.parentElement.getBoundingClientRect(), mark = el.getBoundingClientRect();
+    return mark.top >= sample.top && mark.bottom <= sample.bottom;
+  }));
+  assert.ok(await p.locator(input).evaluate(el => el.scrollTop > 0 &&
+    el.scrollTop + el.clientHeight < el.scrollHeight));
+  await p.click('#retry-btn');
+  assert.equal(await repairs.count(), 0);
+  assert.ok(await p.isHidden('#repair-label'));
+});

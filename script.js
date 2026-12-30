@@ -189,7 +189,7 @@ async function loadPractice() {
   }
 }
 
-function start(text, { fullText = null, checkTarget = null, retry = false } = {}) {
+function start(text, { fullText = null, checkTarget = null, retry = false, focusIndex = null } = {}) {
   clearInterval(intervalId);
   composing = false;
   byId('ime-indicator').hidden = true;
@@ -201,25 +201,32 @@ function start(text, { fullText = null, checkTarget = null, retry = false } = {}
     : (fullText ? '部分練習　' : '') + fileSelect.selectedOptions[0].text;
   byId('restart-btn').hidden = false;
   score.hidden = true;
+  byId('work').hidden = false;
+  byId('session').classList.toggle('unassisted', !!checkTarget);
+  byId('part-focus').hidden = focusIndex === null;
+  byId('repair-label').hidden = true;
+  if (focusIndex !== null) byId('part-focus').textContent = '練習する文字　' + focusLabel(text[focusIndex]);
   field.value = '';
   field.disabled = false;
   byId('mouse-clicks').textContent = '0';
 
   // 見本は練習ごとに一度だけ生成し、入力が変わった箇所だけを塗り直す。
-  const nodes = text.map(char => {
+  const nodes = text.map((char, i) => {
     const span = document.createElement('span');
     span.textContent = char === '\n' ? '↵\n' : char;
     if (char === '\n') span.classList.add('return-mark');
+    if (char === ' ' || char === '　') span.classList.add('space-mark');
+    if (i === focusIndex) span.classList.add('practice-target');
     return span;
   });
   sample.replaceChildren(...nodes);
   sample.scrollTop = 0;
   session = { text, nodes, typed: [], locked: 0, errors: 0, clicks: 0, done: false,
-    name: fileSelect.value, fullText, checkTarget, retry, commitEnds: [], trouble: new Map(), correction: null,
+    name: fileSelect.value, fullText, checkTarget, retry, focusIndex, commitEnds: [], trouble: new Map(), correction: null,
     elapsed: 0, runningSince: null, pauses: 0 };
   updateDisplay(0, 0);
   field.focus({ preventScroll: true });
-  byId('session-title').scrollIntoView({ block: 'nearest' });
+  window.scrollTo(0, 0);
   keepWorkVisible();
   updateTimer(0);
   syncClock();
@@ -297,9 +304,9 @@ function resumePractice() {
 
 // textarea は選択行の座標を公開しない。途中への移動時だけ、同じ幅と
 // 折り返しの非表示テキストで行位置を測る（改行数だけでは近似できない）。
-function revealSelection() {
+function revealSelection(offset = field.selectionStart) {
   if (field.scrollHeight <= field.clientHeight) return;
-  if (field.selectionStart === field.value.length) {
+  if (offset === field.value.length) {
     field.scrollTop = field.scrollHeight;
     return;
   }
@@ -312,8 +319,8 @@ function revealSelection() {
   mirror.textContent = field.value;
   document.body.append(mirror);
   const range = document.createRange();
-  range.setStart(mirror.firstChild, field.selectionStart);
-  range.setEnd(mirror.firstChild, field.selectionStart + 1);
+  range.setStart(mirror.firstChild, offset);
+  range.setEnd(mirror.firstChild, offset + 1);
   const top = range.getBoundingClientRect().top - mirror.getBoundingClientRect().top;
   mirror.remove();
   field.scrollTop = Math.max(0, top - field.clientHeight / 3);
@@ -331,16 +338,44 @@ function keepWorkVisible() {
   const focus = session.nodes[session.locked];
   if (!focus) return;
   const upper = sample.getBoundingClientRect().top - 6;
-  const lower = (button.hidden ? field : button).getBoundingClientRect().bottom + 6;
+  const bottom = field.getBoundingClientRect().bottom;
+  const lower = (button.hidden ? bottom : Math.max(bottom, button.getBoundingClientRect().bottom)) + 6;
   const first = lower - upper <= height ? upper : focus.getBoundingClientRect().top - 4;
   const last = lower - first <= height || document.activeElement === button
-    ? lower : field.getBoundingClientRect().bottom + 5;
+    ? lower : bottom + 5;
   if (last > top + height) window.scrollBy(0, Math.ceil(last - top - height));
   else if (first < top && last - first <= height) window.scrollBy(0, Math.floor(first - top));
 }
 
-window.visualViewport?.addEventListener('resize', keepWorkVisible);
-field.addEventListener('focus', keepWorkVisible);
+// 前後の行が途中で切れないように、先頭行からの行送りに合わせる。
+function centerSample(target) {
+  const line = parseFloat(getComputedStyle(sample).lineHeight);
+  const row = Math.round((target.offsetTop - session.nodes[0].offsetTop) / line);
+  sample.scrollTop = Math.max(0, (row - 1) * line);
+}
+
+// 見本を読み返した後や行の折り返しが変わった後は、次の確定を待たず位置を戻す。
+function followSample() {
+  if (!session || session.done || session.suspended) return;
+  const target = session.nodes[session.locked];
+  if (!target) return;
+  const top = target.offsetTop;
+  if (top < sample.scrollTop + 6 || top + target.offsetHeight > sample.scrollTop + sample.clientHeight - 16) {
+    centerSample(target);
+  }
+}
+
+function resumeView() {
+  if (document.activeElement === field && !composing) {
+    followSample();
+    revealSelection();
+  }
+  keepWorkVisible();
+}
+
+window.visualViewport?.addEventListener('resize', resumeView);
+field.addEventListener('focus', resumeView);
+new ResizeObserver(resumeView).observe(field);
 new ResizeObserver(keepWorkVisible).observe(byId('input-guide'));
 
 function updateDisplay(from, oldLength) {
@@ -352,14 +387,8 @@ function updateDisplay(from, oldLength) {
     node.classList.toggle('typed-correct', !wrong && i < (correction?.end ?? typed.length));
     node.classList.toggle('typed-incorrect', wrong);
     node.classList.toggle('current-char', !session.checkTarget && i === locked && i === typed.length);
-  }
-  const target = nodes[locked] || nodes.at(-1);
-  if (target) {
-    // ページ全体を動かさず、見本の中だけをスクロールする。
-    const top = target.offsetTop;
-    if (top < sample.scrollTop || top + target.offsetHeight > sample.scrollTop + sample.clientHeight - 28) {
-      sample.scrollTop = Math.max(0, top - sample.clientHeight / 3);
-    }
+    if (i === locked && (wrong || !session.checkTarget)) node.setAttribute('aria-current', 'true');
+    else if (node.hasAttribute('aria-current')) node.removeAttribute('aria-current');
   }
   const percent = locked === text.length ? 100 : Math.min(99, Math.round(locked / text.length * 100));
   byId('progress-bar').style.width = percent + '%';
@@ -369,6 +398,7 @@ function updateDisplay(from, oldLength) {
   byId('input-chars').textContent = typed.length;
   byId('live-errors').textContent = session.errors;
   updateGuide();
+  followSample();
   if (correction) keepWorkVisible();
 }
 
@@ -395,19 +425,49 @@ function kanaHint(char, following) {
   const pairs = { 'き':'ky', 'ぎ':'gy', 'し':'sh sy', 'じ':'j zy', 'ち':'ch ty',
     'に':'ny', 'ひ':'hy', 'び':'by', 'ぴ':'py', 'み':'my', 'り':'ry' };
   if (small[second] && pairs[first]) {
-    return char + following + ' → ' + pairs[first].split(' ').map(key => key + small[second]).join(' / ');
+    return { group: char + following, keys: pairs[first].split(' ').map(key => key + small[second]) };
   }
   if (first === 'っ' && /^[か-ぢつ-どは-ぽ]$/.test(second)) {
     const keys = jisKeyMap[second];
     if (keys && /^[kgsztdhbpf]$/.test(keys[0])) {
-      return char + following + ' → ' + keys[0] + keys.join('') + '（' + char + 'だけなら xtu / ltu）';
+      return { group: char + following, keys: [keys[0] + keys.join('')], small: true, note: char + 'だけなら xtu / ltu' };
     }
   }
   if (/^[ぁぃぅぇぉゃゅょ]$/.test(first)) {
     const keys = jisKeyMap[first].join('');
-    return 'x' + keys.slice(1) + ' / ' + keys;
+    return { keys: ['x' + keys.slice(1), keys], small: true };
   }
-  return examples[first];
+  if (examples[first]) return { keys: examples[first].split(' / '), small: first === 'っ' };
+}
+
+// キーの位置は入力例の補助。打鍵を監視せず、候補の選択や採点には使わない。
+const keyboard = byId('keyboard');
+const keyNodes = new Map();
+const keyCaption = document.createElement('p');
+keyboard.append(keyCaption);
+for (const letters of ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM,./']) {
+  const row = document.createElement('div');
+  for (const letter of letters) {
+    const key = document.createElement('span');
+    key.textContent = letter;
+    row.append(key);
+    keyNodes.set(letter, key);
+  }
+  keyboard.append(row);
+}
+
+function showKeys(sequence) {
+  const letters = [...sequence.toUpperCase()];
+  if (!letters.every(letter => keyNodes.has(letter))) return;
+  for (const [letter, key] of keyNodes) key.classList.toggle('lit', letters.includes(letter));
+  keyCaption.textContent = 'キーの位置　' + letters.join(' → ');
+  keyboard.hidden = false;
+}
+
+function keycap(label) {
+  const key = document.createElement('kbd');
+  key.textContent = label;
+  return key;
 }
 
 function updateGuide() {
@@ -416,10 +476,16 @@ function updateGuide() {
   const mistake = typed.length > locked;
   const hint = byId('guide-key-hint');
   hint.replaceChildren();
+  keyboard.hidden = true;
   byId('input-guide').classList.toggle('error', mistake);
   const mismatch = byId('guide-mismatch');
   mismatch.hidden = !mistake;
-  mismatch.textContent = mistake ? '入力　' + (punctuation[typed[locked]] || describeCharacter(typed[locked])) : '';
+  mismatch.replaceChildren();
+  if (mistake) {
+    const entered = document.createElement('strong');
+    entered.textContent = punctuation[typed[locked]] || describeCharacter(typed[locked]);
+    mismatch.append('入力　', entered);
+  }
   byId('select-error').hidden = !mistake;
   byId('select-error').textContent = '最初の誤字を選択';
   // 別文では入力前の文字やキーを教えず、確定後の修正は通常どおり支援する。
@@ -437,44 +503,52 @@ function updateGuide() {
   if (!char) return;
   if (mistake) {
     byId('guide-next-char').textContent = punctuation[char] || describeCharacter(char);
+    if (kanaHint(char, text[locked + 1])?.small) byId('guide-label').textContent = '→ 小さい';
     if (punctuation[char] || [' ', '　'].includes(char)) byId('guide-char-width').textContent = '';
     if (correction.shift === -1) {
-      mismatch.textContent = '1文字抜けているようです';
+      mismatch.textContent = '文字の抜け';
       byId('select-error').textContent = '抜けた位置へ移動';
-      hint.textContent = 'Tab → Enter で挿入位置に移り、見本の文字を入れます。';
+      hint.append(keycap('Tab'), ' → ', keycap('Enter'), ' で挿入位置へ移動');
       return;
     }
     if (correction.shift === 1) {
       byId('select-error').textContent = '余分な文字を選択';
-      hint.textContent = 'Tab → Enter で余分な文字を選び、Backspace で消します。';
+      hint.append(keycap('Tab'), ' → ', keycap('Enter'), ' で選び、', keycap('Backspace'), ' で削除');
       return;
     }
-    hint.textContent = typed.length === locked + 1
-      ? '末尾の誤字は Backspace で消せます。'
-      : 'Tab → Enter で誤字を選び、打ち直せます。';
+    if (typed.length === locked + 1) hint.append(keycap('Backspace'), ' で末尾の誤字を削除');
+    else hint.append(keycap('Tab'), ' → ', keycap('Enter'), ' で選んで打ち直す');
     return;
   }
   if (punctuation[char]) {
     hint.textContent = punctuation[char] + (char === '、' ? '　日本語入力で , キー' :
       char === '。' ? '　日本語入力で . キー' : '　全角・半角を確認');
+    if (char === '、' || char === '。') showKeys(jisKeyMap[char][0]);
+    else showKeys(char);
     return;
   }
   const example = kanaHint(char, text[locked + 1]);
   if (example) {
-    hint.textContent = '入力例　' + example;
+    if (example.small) byId('guide-label').textContent = '次は小さい';
+    hint.append(example.group ? example.group + ' → ' : '入力例　');
+    example.keys.forEach((spelling, i) => {
+      if (i) hint.append(' / ');
+      hint.append(keycap(spelling));
+    });
+    if (example.note) hint.append('　' + example.note);
+    showKeys(example.keys[0]);
     return;
   }
   const keyChar = char === '　' ? char : char.normalize('NFKC');
   const keys = jisKeyMap[keyChar] || jisKeyMap[char];
   if (!keys) {
-    hint.textContent = '読みを入力して変換';
+    hint.append('読みを入力 → ', keycap('スペース'), ' で変換');
     return;
   }
+  if (keys.length === 1 || keys.every(key => /^[a-z]$/.test(key))) showKeys(keys.join(''));
   keys.forEach((key, i) => {
     if (i && keys[0] === 'Shift') hint.append(' + ');
-    const kbd = document.createElement('kbd');
-    kbd.textContent = key;
-    hint.append(kbd);
+    hint.append(keycap(key));
   });
 }
 
@@ -605,10 +679,12 @@ function onInput(event) {
   // 途中の誤字を直して後続も一致したら、次の入力は一致済みの末尾から始める。
   if (session.locked === next.length && field.selectionStart !== field.value.length) {
     field.setSelectionRange(field.value.length, field.value.length);
-    revealSelection();
   }
   updateDisplay(locked, previous?.end ?? typed.length);
+  // WebKitでは幅の変更や一括確定の後も以前の行が残る。途中の訂正中は動かさない。
+  if (!complete && field.selectionStart === field.value.length) revealSelection();
   if (session.locked === text.length) finish();
+  else if (session.locked !== locked) updateTimer(elapsedSeconds());
   if (insertedEnd > first) {
     try { playTone(session.errors > priorErrors); } catch { /* 音が使えなくても練習は続ける */ }
   }
@@ -692,7 +768,8 @@ function offerCheck(target) {
 
 function showRecent(list) {
   const table = byId('recent');
-  table.hidden = list.length < 3;
+  table.hidden = list.length < 2;
+  byId('history-range').textContent = table.hidden ? '' : '同じ教材の直近' + Math.min(list.length, 3) + '回';
   const body = table.tBodies[0];
   body.replaceChildren();
   if (table.hidden) return;
@@ -708,7 +785,9 @@ function showRecent(list) {
 
 function compareRound(seconds, accuracy) {
   if (session.fullText) showRecent([]);
-  byId('save-practice').textContent = session.fullText ? '元の全文の記録をCSVで保存' : '同じ教材の練習記録をCSVで保存';
+  byId('save-practice').querySelector('span').textContent = session.fullText ? '元の全文の記録をCSVで保存' : '同じ教材の練習記録をCSVで保存';
+  score.querySelectorAll('[data-delta]').forEach(el => el.remove());
+  byId('comparison').classList.remove('sr-only');
   if (session.checkTarget) {
     byId('comparison').textContent = '別の文の結果は、元の全文の比較とCSVに含めません。';
     return;
@@ -725,9 +804,23 @@ function compareRound(seconds, accuracy) {
   const cpm = Number(byId('cpm-score').textContent);
   const row = [list.length+1, seconds.toFixed(2), session.locked, session.errors, cpm, accuracy, session.pauses];
   const signed = n => n>0 ? '+'+n : String(n);
-  byId('comparison').textContent = previous
-    ? `この教材の${row[0]}回目。前回との差　速さ ${signed(cpm-previous[4])}字/分、誤入力 ${signed(session.errors-previous[3])}回、正確率 ${signed(Number((accuracy-previous[5]).toFixed(2)))}ポイント。`
-    : '「もう一度」で同じ教材の速さと正確率を比べられます。';
+  byId('comparison').textContent = '「もう一度」で同じ教材の速さと正確率を比べられます。';
+  if (previous) {
+    const speed = signed(cpm - previous[4]) + '字/分';
+    const errors = signed(session.errors - previous[3]) + '回';
+    const difference = signed(Number((accuracy - previous[5]).toFixed(2))) + 'ポイント';
+    byId('comparison').textContent = `この教材の${row[0]}回目。前回との差　速さ ${speed}、誤入力 ${errors}、正確率 ${difference}。`;
+    byId('comparison').classList.add('sr-only');
+    for (const [id, name, value] of [['cpm-score','speed',speed], ['accuracy-score','accuracy',difference], ['error-chars','errors',errors]]) {
+      const delta = document.createElement('dd');
+      delta.dataset.delta = name;
+      delta.setAttribute('aria-hidden', 'true');
+      const label = document.createElement('span');
+      label.textContent = '前回比';
+      delta.append(label, ' ' + value);
+      byId(id).after(delta);
+    }
+  }
   list.push(row);
   showRecent(list);
   rounds.set(key, { source, list, target: saved?.source === source ? saved.target : null });
@@ -784,6 +877,9 @@ function updateReview() {
   part.hidden = true;
   part.onclick = null;
   const [index, count] = [...trouble].sort(([a, x], [b, y]) => y - x || a - b)[0] || [];
+  session.reviewIndex = index;
+  byId('repair-label').hidden = !trouble.size;
+  for (const i of trouble.keys()) session.nodes[i].classList.add('repaired');
   if (checkTarget) {
     reviewCheck(review, index);
     offerCheck(trouble.size ? focusAt(text, index) : checkTarget);
@@ -800,7 +896,8 @@ function updateReview() {
   const target = focusAt(text, index);
   if (!fullText) record.target = target;
   offerCheck(target);
-  review.textContent = `次は${index + 1}字目の${focusLabel(char)}に注意。ここでの誤入力は${count}回です。`;
+  const small = kanaHint(char, text[index + 1])?.small ? '小さい' : '';
+  review.textContent = `${index + 1}字目の${small}${focusLabel(char)}で誤入力${count}回。`;
   // 入力した文や誤字は表示・保存せず、見本から前後の短い範囲を取り出す。
   let begin = index;
   let end = index + 1;
@@ -821,12 +918,12 @@ function updateReview() {
   review.append(phrase);
   if (!fullText && end - begin < text.length) {
     part.hidden = false;
-    part.onclick = () => start(text.slice(begin, end), { fullText: text });
+    part.onclick = () => start(text.slice(begin, end), { fullText: text, focusIndex: index - begin });
   }
   if (fullText) {
     part.hidden = false;
     part.textContent = '部分練習をもう一度';
-    part.onclick = () => start(text, { fullText });
+    part.onclick = () => start(text, { fullText, focusIndex: index });
   } else {
     part.textContent = 'この部分だけ練習';
   }
@@ -856,10 +953,33 @@ function finish() {
   byId('retry-btn').textContent = session.checkTarget ? '元の全文に戻る' : session.fullText ? '全文をもう一度' : 'もう一度';
   compareRound(seconds, accuracy);
   updateReview();
+  byId('work').hidden = true;
+  byId('show-text').setAttribute('aria-expanded','false');
+  byId('show-text').textContent = reviewLabel();
   score.hidden = false;
   byId('score-title').focus({ preventScroll: true });
-  score.scrollIntoView({ block: 'nearest' });
+  window.scrollTo(0, 0);
 }
+
+function reviewLabel() {
+  return session.trouble.size ? '直した位置を見返す' : '見本と入力を見返す';
+}
+
+byId('show-text').addEventListener('click', event => {
+  const work = byId('work');
+  work.hidden = !work.hidden;
+  event.currentTarget.setAttribute('aria-expanded', String(!work.hidden));
+  event.currentTarget.textContent = work.hidden ? reviewLabel() : '見本と入力を閉じる';
+  if (!work.hidden) {
+    sample.scrollTop = field.scrollTop = 0;
+    const index = session.reviewIndex;
+    if (index !== undefined) {
+      centerSample(session.nodes[index]);
+      revealSelection(session.text.slice(0, index).join('').length);
+    }
+    work.scrollIntoView({block: 'nearest'});
+  }
+});
 
 byId('select-error').addEventListener('click', () => {
   if (!session || session.done || composing || session.typed.length === session.locked) return;
@@ -930,8 +1050,8 @@ field.addEventListener('keydown', event => {
 });
 
 function restart() {
-  const { text, fullText, checkTarget } = session;
-  start(text, { fullText, checkTarget, retry: true });
+  const { text, fullText, checkTarget, focusIndex } = session;
+  start(text, { fullText, checkTarget, focusIndex, retry: true });
 }
 
 // ボタンをTab移動の対象にしない環境でも、教材選択・入力・結果の順に操作できる。
@@ -998,9 +1118,16 @@ byId('stats-toggle').addEventListener('click', event => {
   event.currentTarget.textContent = grid.hidden ? '計測値を表示' : '計測値を隠す';
 });
 
+function preference(id, label, icon) {
+  const button = byId(id);
+  button.querySelector('span').textContent = label;
+  button.querySelector('use').setAttribute('href', '#' + icon);
+  button.title = label;
+}
+
 function setTheme(dark) {
   document.body.dataset.theme = dark ? 'dark' : 'light';
-  byId('dark-mode-toggle').textContent = dark ? 'ライト' : 'ダーク';
+  preference('dark-mode-toggle', dark ? 'ライト' : 'ダーク', dark ? 'sun' : 'moon');
 }
 let dark = matchMedia('(prefers-color-scheme: dark)').matches;
 try {
@@ -1017,7 +1144,7 @@ byId('sound-toggle').addEventListener('click', event => {
   const button = event.currentTarget;
   const enabled = button.getAttribute('aria-pressed') !== 'true';
   button.setAttribute('aria-pressed', String(enabled));
-  button.textContent = enabled ? '入力音 オン' : '入力音 オフ';
+  preference('sound-toggle', enabled ? '入力音 オン' : '入力音 オフ', enabled ? 'sound' : 'mute');
 });
 
 function playTone(wrong) {

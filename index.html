@@ -8,34 +8,53 @@
   <script src="script.js" defer></script>
 </head>
 <body>
+  <svg class="symbols" width="0" height="0" aria-hidden="true">
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></symbol>
+    <symbol id="pencil" viewBox="0 0 24 24"><path d="m4 16 13-13 4 4-13 13-5 1zM14 6l4 4m-6 11h9"/></symbol>
+    <symbol id="chart" viewBox="0 0 24 24"><path d="M3 3v18h18M8 16v-5m5 5V5m5 11V8"/></symbol>
+    <symbol id="keys" viewBox="0 0 24 24"><rect x="1" y="5" width="22" height="14" rx="2"/><path d="M5 9h.2M9.6 9h.2M14.2 9h.2M19 9h.2M5 12h.2M9.6 12h.2M14.2 12h.2M19 12h.2M8 15.5h8"/></symbol>
+    <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
+    <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 10l5 5m-5 0 5-5"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9.4 9.4 0 0 1 10 3a9.2 9.2 0 1 0 11 11Z"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="again" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
+    <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+  </svg>
   <header>
     <a class="dit-link" href="https://dit-lab.jp/" target="_blank" rel="noopener noreferrer" aria-label="DIT-Lab（新しいタブで開く）"><img src="dit-lab.png" alt="DIT-Lab" width="86" height="86"></a>
     <div class="brand"><h1>Trace Type</h1><p>日本語タイピング練習</p></div>
     <div class="preferences">
-      <button id="sound-toggle" type="button" aria-pressed="false">入力音 オフ</button>
-      <button id="dark-mode-toggle" type="button">ダーク</button>
+      <button id="sound-toggle" type="button" aria-pressed="false" title="入力音 オフ"><svg aria-hidden="true"><use href="#mute"/></svg><span>入力音 オフ</span></button>
+      <button id="dark-mode-toggle" type="button"><svg aria-hidden="true"><use href="#moon"/></svg><span>ダーク</span></button>
     </div>
   </header>
 
   <main>
     <section id="chooser" aria-labelledby="choose-title">
-      <h2 id="choose-title"><span class="number">1</span><label for="file-select">練習テキストを選ぶ</label></h2>
+      <h2 id="choose-title"><span class="number">1</span>練習テキストを選ぶ</h2>
       <div id="resume" hidden>
         <button id="resume-btn" type="button"></button>
         <p class="hint">新しくスタートすると、途中の入力は消えます。</p>
       </div>
-      <div id="short-practice" hidden>
-        <button id="short-btn" type="button">短文でスタート（23字）</button>
-        <span>初めての人は、変換・句読点・改行を2行で練習できます。</span>
+      <div class="choices">
+        <div id="short-practice" hidden>
+          <h3>はじめての短文 <span class="size">23字・2行</span></h3>
+          <p class="preview-text">しずかな朝、鳥が鳴く。<span class="return-mark">↵</span><br>ちょうが花にとまった。</p>
+          <button id="short-btn" type="button" class="dit-action">短文でスタート<svg aria-hidden="true"><use href="#arrow"/></svg></button>
+        </div>
+        <div class="picker">
+          <h3><label for="file-select">教材から選ぶ</label></h3>
+          <select id="file-select" disabled aria-describedby="preview select-help">
+            <option value="">練習したい教材を選択</option>
+          </select>
+          <p id="preview" role="status"></p>
+          <div class="form-row">
+            <button id="start-btn" class="dit-action" disabled>スタート<svg aria-hidden="true"><use href="#arrow"/></svg></button>
+            <p id="select-help" class="hint"><kbd>↑</kbd> <kbd>↓</kbd> で選択　<kbd>Tab</kbd> → <kbd>Enter</kbd> で開始</p>
+          </div>
+        </div>
       </div>
-      <div class="form-row">
-        <select id="file-select" disabled aria-describedby="preview select-help">
-          <option value="">テキストを選択してください</option>
-        </select>
-        <button id="start-btn" class="primary" disabled>スタート</button>
-      </div>
-      <p id="preview" role="status"></p>
-      <p id="select-help" class="hint"><kbd>↑</kbd> <kbd>↓</kbd> で選択し、<kbd>Tab</kbd> でスタートに移動して <kbd>Enter</kbd> で開始します。</p>
       <p id="load-status" role="status">教材を読み込んでいます…</p>
       <p id="load-error" role="alert" hidden></p>
       <button id="reload-btn" hidden>一覧を再読み込み</button>
@@ -43,24 +62,25 @@
 
     <section id="instructions" aria-labelledby="how-title">
       <h2 id="how-title"><span class="number">2</span>見本どおりに入力する</h2>
-      <p>入力欄に移ると計測開始。欄を離れると止まり、戻ると続きから再開します。</p>
       <div class="lesson">
         <div>
-          <h3>見本の読み方</h3>
-          <p class="example" aria-label="入力例　情報を、まで入力済み。次は、あ"><span class="typed-correct">情報を</span><span class="current-char">あ</span>つめる<span class="return-mark">↵</span></p>
-          <p>緑は入力済み、青は次の文字です。<br>末尾の誤字は <kbd>Backspace</kbd> で消します。途中の誤字は「最初の誤字を選択」で打ち直せます。</p>
+          <h3><svg aria-hidden="true"><use href="#book"/></svg>見本の読み方</h3>
+          <p class="example" aria-label="ちょっと、まで入力済み。次は、ひ"><span class="typed-correct">ちょっと、</span><span class="current-char">ひ</span>と休み。<span class="return-mark">↵</span></p>
+          <p class="legend"><span>入力済み</span><span>次の文字</span><span>直す位置</span></p>
+          <p class="hint">日本語入力をオンにします。「ちょ」は cho でも tyo でも、確定した文字が同じなら同じ結果です。</p>
         </div>
         <div>
-          <h3>キーボード操作</h3>
+          <h3><svg aria-hidden="true"><use href="#keys"/></svg>キーボード操作</h3>
           <dl class="shortcuts">
-            <div><dt>漢字に変換</dt><dd><kbd>スペース</kbd></dd></div>
-            <div><dt>変換を確定・改行（↵）</dt><dd><kbd>Enter</kbd></dd></div>
-            <div><dt>予測変換の候補を選ぶ</dt><dd><kbd>Tab</kbd></dd></div>
+            <div><dt>変換・候補の選択</dt><dd><kbd>スペース</kbd>・<kbd>Tab</kbd></dd></div>
+            <div><dt>確定・改行（↵）</dt><dd><kbd>Enter</kbd></dd></div>
+            <div><dt>途中の誤字を選択</dt><dd><kbd>Tab</kbd> → <kbd>Enter</kbd></dd></div>
+            <div><dt>末尾の誤字を消す</dt><dd><kbd>Backspace</kbd></dd></div>
             <div><dt>最初からやり直す</dt><dd><kbd>Esc</kbd></dd></div>
           </dl>
-          <p class="hint">日本語入力をオンにします。「し」は shi でも si でも、確定した文字が同じなら同じ結果です。操作は入力設定によって異なります。</p>
         </div>
       </div>
+      <p class="timing hint">入力欄に移ると計測を始めます。欄を離れると一時停止し、戻ると続きから再開します。</p>
     </section>
 
     <section id="session" hidden aria-labelledby="session-title">
@@ -68,77 +88,107 @@
         <h2 id="session-title"></h2>
         <div class="actions">
           <button id="change-btn">教材を変更</button>
-          <button id="restart-btn">やり直す <kbd>Esc</kbd></button>
+          <button id="restart-btn"><svg aria-hidden="true"><use href="#again"/></svg>やり直す <kbd>Esc</kbd></button>
         </div>
       </div>
-      <div id="progress-section">
+      <div id="progress-section" class="dit-numbers">
+        <span id="counts"></span>
         <div id="progress-track" role="progressbar" aria-label="一致した文字の割合" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
           <div id="progress-bar"></div>
         </div>
         <span id="progress-text">0%</span>
       </div>
-      <h3>見本テキスト</h3>
-      <div id="typing-container" tabindex="0" role="region" aria-label="見本テキスト"></div>
 
-      <div id="input-guide">
-        <span id="guide-mismatch" hidden></span>
-        <span id="guide-label">次の文字</span>
-        <strong id="guide-next-char"></strong>
-        <span id="guide-char-width"></span>
-        <span id="guide-key-hint"></span>
-        <span id="ime-indicator" role="status" hidden>変換中・確定後に採点</span>
-      </div>
-      <div class="input-head">
-        <label class="input-label" for="text-input">入力テキスト</label>
-        <span id="pause-notice" role="status" hidden>一時停止中・欄に戻ると再開</span>
-      </div>
-      <textarea id="text-input" disabled spellcheck="false" autocomplete="off" autocorrect="off"
-        autocapitalize="off" aria-describedby="input-guide" placeholder="見本と同じ文字を入力"></textarea>
-
-      <button id="select-error" type="button" hidden>最初の誤字を選択</button>
-      <div class="stats-head">
-        <span id="counts"></span>
-        <button id="stats-toggle" aria-controls="stats-grid" aria-expanded="true">計測値を隠す</button>
-      </div>
-      <dl class="stats" id="stats-grid">
-        <div><dt>計測時間</dt><dd><span id="timer">0.00</span> 秒</dd></div>
-        <div><dt>確定した文字</dt><dd><span id="input-chars">0</span> 字</dd></div>
-        <div><dt>速さ</dt><dd><span id="live-cpm">0</span> 字/分</dd></div>
-        <div><dt>誤入力の累計</dt><dd><span id="live-errors">0</span> 回</dd></div>
-      </dl>
-      <p class="hint" id="extra-stats"><span>5字を1語に換算　<span id="real-time-wpm">0</span> WPM</span> <span>クリック <span id="mouse-clicks">0</span> 回</span></p>
       <section id="score-area" hidden aria-labelledby="score-title">
-        <div class="session-head">
+        <div class="score-head">
           <h2 id="score-title" tabindex="-1">タイピング結果</h2>
-          <button id="retry-btn" class="primary">もう一度</button>
+          <button id="retry-btn" class="dit-action">もう一度</button>
         </div>
-        <dl class="stats result">
+        <dl class="result dit-numbers">
           <div><dt>速さ（字/分）</dt><dd id="cpm-score"></dd></div>
           <div><dt>正確率</dt><dd id="accuracy-score"></dd></div>
           <div><dt>誤入力の累計</dt><dd id="error-chars"></dd></div>
         </dl>
-        <p class="hint result-detail">
+        <p id="comparison"></p>
+        <p class="hint result-detail dit-numbers">
           <span><span id="correct-chars"></span> / <span id="total-chars"></span> 字が一致</span>
           <span><span id="duration"></span>秒</span>
           <span>中断 <span id="pause-count"></span> 回</span>
           <span><span id="wpm-score"></span> WPM</span>
         </p>
-        <p id="comparison"></p>
-        <table id="recent" hidden>
-          <caption>同じ教材の全文　直近3回</caption>
-          <thead><tr><th scope="col">回</th><th scope="col">字/分</th><th scope="col">正確率</th><th scope="col">誤入力</th><th scope="col">中断</th></tr></thead>
-          <tbody></tbody>
-        </table>
-        <div id="review"></div>
-        <button type="button" id="practice-part" hidden>この部分だけ練習</button>
-        <button type="button" id="try-another" hidden></button>
-        <button id="save-practice" type="button">同じ教材の練習記録をCSVで保存</button>
-        <p class="hint">CSVには全文を終えた回の数値だけが入ります。記録は再読み込みやタブを閉じると消えます。</p>
-        <p class="hint">正確率 ＝ 見本の文字数 ÷（見本の文字数 ＋ 誤入力の累計）× 100。確定後に直した誤りも数えます。</p>
+        <div class="reflection">
+          <div class="next">
+            <h3><svg aria-hidden="true"><use href="#pencil"/></svg>次の練習</h3>
+            <div id="review"></div>
+            <div class="next-actions">
+              <button type="button" id="practice-part" hidden>この部分だけ練習</button>
+              <button type="button" id="try-another" hidden></button>
+            </div>
+          </div>
+          <div class="records">
+            <h3 id="history-title"><svg aria-hidden="true"><use href="#chart"/></svg>全文の記録<span id="history-range"></span></h3>
+            <table id="recent" class="dit-numbers" aria-labelledby="history-title" hidden>
+              <thead><tr><th scope="col">回</th><th scope="col">字/分</th><th scope="col">正確率</th><th scope="col">誤入力</th><th scope="col">中断</th></tr></thead>
+              <tbody></tbody>
+            </table>
+            <button id="save-practice" type="button"><svg aria-hidden="true"><use href="#save"/></svg><span>同じ教材の練習記録をCSVで保存</span></button>
+            <p class="hint">CSVには全文を終えた回の数値だけが入ります。記録は再読み込みやタブを閉じると消えます。</p>
+          </div>
+        </div>
+        <p class="hint formula">正確率 ＝ 見本の文字数 ÷（見本の文字数 ＋ 誤入力の累計）× 100。確定後に直した誤りも数えます。</p>
+        <button id="show-text" type="button" aria-expanded="false" aria-controls="work">見本と入力を見返す</button>
       </section>
-      <p class="hint">速さは先頭から一致した文字数を1分あたりに換算します。改行と空白も各1字です。</p>
+
+      <div id="work">
+        <div class="reading">
+          <div class="line-head">
+            <h3><svg aria-hidden="true"><use href="#book"/></svg>見本</h3>
+            <p class="legend"><span>入力済み</span><span>次の文字</span><span>直す位置</span></p>
+            <span id="part-focus" hidden></span>
+            <span id="repair-label" class="hint" hidden>二重線は直した位置</span>
+          </div>
+          <div id="typing-container" tabindex="0" role="region" aria-label="見本テキスト"></div>
+        </div>
+        <div id="input-guide">
+          <div class="line-head"><h3><svg aria-hidden="true"><use href="#keys"/></svg>入力ガイド</h3></div>
+          <div class="guide-body">
+            <div class="guide-line">
+              <span id="guide-mismatch" hidden></span>
+              <span id="guide-label">次の文字</span>
+              <strong id="guide-next-char"></strong>
+              <span id="guide-char-width"></span>
+            </div>
+            <span id="guide-key-hint"></span>
+            <span id="ime-indicator" role="status" hidden>変換中・確定後に採点</span>
+          </div>
+        </div>
+        <div class="writing">
+          <div class="line-head">
+            <label for="text-input"><svg aria-hidden="true"><use href="#pencil"/></svg>あなたの入力</label>
+            <span id="pause-notice" role="status" hidden>一時停止中・戻ると再開</span>
+          </div>
+          <textarea id="text-input" disabled spellcheck="false" autocomplete="off" autocorrect="off"
+            autocapitalize="off" aria-describedby="input-guide" placeholder="ここに見本と同じ文字を入力"></textarea>
+        </div>
+        <button id="select-error" type="button" hidden>最初の誤字を選択</button>
+        <div id="keyboard" hidden aria-hidden="true"></div>
+      </div>
+      <div id="live">
+        <div class="stats-head">
+          <h3><svg aria-hidden="true"><use href="#chart"/></svg>練習の記録</h3>
+          <button id="stats-toggle" aria-controls="stats-grid" aria-expanded="true">計測値を隠す</button>
+        </div>
+        <dl id="stats-grid" class="dit-numbers">
+          <div><dt>速さ</dt><dd><span id="live-cpm">0</span> 字/分</dd></div>
+          <div><dt>誤入力の累計</dt><dd><span id="live-errors">0</span> 回</dd></div>
+          <div><dt>計測時間</dt><dd><span id="timer">0.00</span> 秒</dd></div>
+          <div><dt>確定した文字</dt><dd><span id="input-chars">0</span> 字</dd></div>
+        </dl>
+        <p class="hint" id="extra-stats"><span>5字を1語に換算　<span id="real-time-wpm">0</span> WPM</span> <span>クリック <span id="mouse-clicks">0</span> 回</span></p>
+      </div>
+      <p class="hint rate">速さは先頭から一致した文字数を1分あたりに換算します。改行と空白も各1字です。</p>
     </section>
   </main>
-    <footer style="padding:12px 6px;text-align:center;font-size:12px;line-height:1.5">Created by Dit-Lab,(Daiki ITO)</footer>
+  <footer>Created by Dit-Lab,(Daiki ITO)</footer>
 </body>
 </html>
