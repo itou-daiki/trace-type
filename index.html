@@ -2,9 +2,20 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
+  <script>
+    // 共有の配色をまだ選んでいないときだけ、旧版の選択を初回描画前に引き継ぐ。
+    try {
+      if (localStorage.getItem('dit-lab-theme') === null) {
+        const previous = localStorage.getItem('theme');
+        if (previous === 'dark' || previous === 'light') localStorage.setItem('dit-lab-theme', previous);
+      }
+    } catch { /* 保存できない場合は端末の配色から開始する */ }
+  </script>
+  <script src="dit-theme.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Trace Type | 日本語タイピング練習</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="dit-chrome.css">
   <script src="script.js" defer></script>
 </head>
 <body>
@@ -15,18 +26,19 @@
     <symbol id="keys" viewBox="0 0 24 24"><rect x="1" y="5" width="22" height="14" rx="2"/><path d="M5 9h.2M9.6 9h.2M14.2 9h.2M19 9h.2M5 12h.2M9.6 12h.2M14.2 12h.2M19 12h.2M8 15.5h8"/></symbol>
     <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
     <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 10l5 5m-5 0 5-5"/></symbol>
-    <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9.4 9.4 0 0 1 10 3a9.2 9.2 0 1 0 11 11Z"/></symbol>
-    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
     <symbol id="again" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
     <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
   </svg>
   <header>
-    <a class="dit-link" href="https://dit-lab.jp/" target="_blank" rel="noopener noreferrer" aria-label="DIT-Lab（新しいタブで開く）"><img src="dit-lab.png" alt="DIT-Lab" width="86" height="86"></a>
-    <div class="brand"><h1>Trace Type</h1><p>日本語タイピング練習</p></div>
+    <a data-dit-logo href="https://dit-lab.jp/" target="_blank" rel="noopener noreferrer"><img src="dit-lab.svg" alt="Dit-Lab." width="38" height="38"></a>
+    <div class="brand">
+      <h1>Trace Type</h1>
+      <a data-dit-credit="header" href="https://dit-lab.jp/profile/" target="_blank" rel="noopener noreferrer">Created by Dit-Lab,(Daiki ITO)</a>
+    </div>
     <div class="preferences">
-      <button id="sound-toggle" type="button" aria-pressed="false" title="入力音 オフ"><svg aria-hidden="true"><use href="#mute"/></svg><span>入力音 オフ</span></button>
-      <button id="dark-mode-toggle" type="button"><svg aria-hidden="true"><use href="#moon"/></svg><span>ダーク</span></button>
+      <button id="sound-toggle" type="button" aria-label="入力音" aria-pressed="false" title="入力音 オフ"><svg aria-hidden="true"><use href="#mute"/></svg><span>入力音 オフ</span></button>
+      <button id="dark-mode-toggle" type="button" data-dit-theme-toggle aria-label="ダークモード" aria-pressed="false"></button>
     </div>
   </header>
 
@@ -45,9 +57,11 @@
         </div>
         <div class="picker">
           <h3><label for="file-select">教材から選ぶ</label></h3>
-          <select id="file-select" disabled aria-describedby="preview select-help">
-            <option value="">練習したい教材を選択</option>
-          </select>
+          <div class="lesson-select">
+            <select id="file-select" disabled aria-describedby="preview select-help">
+              <option value="">練習したい教材を選択</option>
+            </select>
+          </div>
           <p id="preview" role="status"></p>
           <div class="form-row">
             <button id="start-btn" class="dit-action" disabled>スタート<svg aria-hidden="true"><use href="#arrow"/></svg></button>
@@ -189,6 +203,6 @@
       <p class="hint rate">速さは先頭から一致した文字数を1分あたりに換算します。改行と空白も各1字です。</p>
     </section>
   </main>
-  <footer>Created by Dit-Lab,(Daiki ITO)</footer>
+  <footer><a data-dit-credit="footer" href="https://dit-lab.jp/profile/" target="_blank" rel="noopener noreferrer">Created by Dit-Lab,(Daiki ITO)</a></footer>
 </body>
 </html>

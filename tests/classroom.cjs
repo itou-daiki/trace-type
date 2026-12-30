@@ -159,6 +159,9 @@ test('ChromeのIME入力中は未確定のまま、確定後だけ一致した�
   const top = (await p.locator(input).boundingBox()).y;
   const client = await p.context().newCDPSession(p);
   await client.send('Input.imeSetComposition', { text:'かんじ', selectionStart:3, selectionEnd:3 });
+  await p.click('[data-dit-theme-toggle]');
+  assert.equal(await p.evaluate(() => document.activeElement.id), 'text-input');
+  assert.equal(await p.inputValue(input), 'かんじ');
   assert.equal(await p.textContent('#input-chars'), '0');
   assert.ok(await p.isVisible('#ime-indicator'));
   assert.ok(await p.isHidden('#guide-next-char'));
@@ -171,14 +174,18 @@ test('ChromeのIME入力中は未確定のまま、確定後だけ一致した�
 
 test('テーマは再読込後も保持し、計測欄は練習中に開閉できる', async t => {
   const p = await exercise(t);
-  const theme = await p.getAttribute('body', 'data-theme');
+  const theme = await p.getAttribute('html', 'data-theme');
   await p.click('#stats-toggle');
   assert.ok(await p.isHidden('#stats-grid'));
   await p.click('#stats-toggle');
   assert.ok(await p.isVisible('#stats-grid'));
-  await p.click('#dark-mode-toggle');
+  await p.focus(input);
+  await p.keyboard.press('a');
+  await p.click('[data-dit-theme-toggle]');
+  await p.keyboard.press('b');
+  assert.equal(await p.inputValue(input), 'ab');
   await p.reload();
-  assert.notEqual(await p.getAttribute('body', 'data-theme'), theme);
+  assert.notEqual(await p.getAttribute('html', 'data-theme'), theme);
 });
 
 test('収録された全教材で正しく完了し、長文でもカーソルのある見本を表示する', async t => {
@@ -789,6 +796,13 @@ test('キーだけで短文の開始・休止・復帰・誤字修正・再挑�
     await key('Shift+Tab');
     assert.equal(await active(), id);
   }
+  await key('Shift+Tab');
+  assert.equal(await active(), 'dark-mode-toggle');
+  await key('Space');
+  assert.ok(await p.isVisible('#pause-notice'));
+  assert.equal(await p.inputValue(input), 'しずかな朝');
+  await key('Tab');
+  assert.equal(await active(), 'change-btn');
   await key('Enter');
   assert.equal(await active(), 'resume-btn');
   await key('Enter');
@@ -1025,4 +1039,107 @@ test('全文の比較：部分練習後にも元の回数・字数と記録を�
   const [download] = await Promise.all([p.waitForEvent('download'), p.click('#save-practice')]);
   assert.deepEqual(readFileSync(await download.path(), 'utf8').trim().split(/\r?\n/).slice(1),
     ['1,20.00,15,1,45,93.75,1', '2,15.00,15,1,60,93.75,1']);
+});
+
+test('共通ヘッダー：制作リンクは上下に一つずつ。320pxでもロゴは左端、切替は右端', async t => {
+  const p = await open(t, '', 320);
+  const toggle = p.getByRole('button', { name:'ダークモード', exact:true });
+  assert.equal(await p.locator('[data-dit-logo]').count(), 1);
+  assert.equal(await p.locator('header [data-dit-logo]').getAttribute('href'), 'https://dit-lab.jp/');
+  assert.equal(await p.locator('[data-dit-logo] img').getAttribute('src'), 'dit-lab.svg');
+  assert.equal(await p.locator('[data-dit-credit]').count(), 2);
+  for (const zone of ['header', 'footer']) {
+    const credit = p.locator(zone + ' [data-dit-credit="' + zone + '"]');
+    assert.equal(await credit.innerText(), 'Created by Dit-Lab,(Daiki ITO)');
+    assert.equal(await credit.getAttribute('href'), 'https://dit-lab.jp/profile/');
+  }
+  assert.equal(await toggle.count(), 1);
+  for (const width of [320, 390, 1280]) {
+    await p.setViewportSize({width, height:844});
+    const rect = selector => p.locator(selector).boundingBox();
+    const head = await rect('header'), logo = await rect('[data-dit-logo]');
+    const credit = await rect('header [data-dit-credit]'), title = await rect('h1');
+    const audio = await rect('#sound-toggle'), theme = await toggle.boundingBox();
+    assert.ok((await rect('#file-select')).height >= 44);
+    assert.ok(credit.height <= 19, '制作リンクが1行に収まる');
+    assert.deepEqual([logo.width, logo.height, theme.width, theme.height], [44,44,44,44]);
+    assert.equal(logo.x, head.x);
+    assert.ok(logo.x + logo.width <= title.x && title.y + title.height <= credit.y + 1);
+    assert.ok(credit.x + credit.width <= audio.x && audio.x + audio.width <= theme.x);
+    assert.ok(Math.abs(theme.x + theme.width - head.x - head.width) < 1);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+  await p.emulateMedia({media:'print'});
+  assert.equal(await p.locator('[data-dit-logo]:visible,[data-dit-credit]:visible,[data-dit-theme-toggle]:visible').count(), 0);
+});
+
+test('共通配色：未選択時はOSに追従し、キーで一度切り替えると再読込後も選択を維持', async t => {
+  const p = await open(t);
+  const toggle = p.locator('[data-dit-theme-toggle]');
+  for (const colorScheme of /** @type {const} */ (['light','dark'])) {
+    await p.emulateMedia({colorScheme});
+    await p.waitForSelector('html[data-theme=' + colorScheme + ']', { timeout:3000 });
+    assert.equal(await toggle.getAttribute('aria-pressed'), String(colorScheme === 'dark'));
+  }
+  assert.equal(await p.evaluate(() => localStorage.getItem('dit-lab-theme')), null);
+  await p.reload();
+  await p.waitForSelector('#file-select:enabled');
+  for (const selector of ['[data-dit-logo]', '[data-dit-credit="header"]', '#sound-toggle', '[data-dit-theme-toggle]']) {
+    await p.keyboard.press('Tab');
+    assert.ok(await p.locator(selector).evaluate(el => el === document.activeElement), selector);
+  }
+  await p.keyboard.press('Space');
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  assert.equal(await p.evaluate(() => localStorage.getItem('dit-lab-theme')), 'light');
+  await p.reload();
+  assert.equal(await p.getAttribute('html','data-theme'), 'light');
+  await p.emulateMedia({colorScheme:'light'});
+  await p.emulateMedia({colorScheme:'dark'});
+  assert.equal(await p.getAttribute('html','data-theme'), 'light');
+});
+
+test('共通配色：旧設定を引き継ぎ、共通の明示設定を優先。保存不可でも切替可能', async t => {
+  const p = await open(t);
+  await p.emulateMedia({colorScheme:'light'});
+  await p.evaluate(() => localStorage.setItem('theme','dark'));
+  await p.reload();
+  assert.equal(await p.getAttribute('html','data-theme'), 'dark');
+  assert.equal(await p.evaluate(() => localStorage.getItem('dit-lab-theme')), 'dark');
+  await p.evaluate(() => localStorage.setItem('dit-lab-theme','light'));
+  await p.reload();
+  assert.equal(await p.getAttribute('html','data-theme'), 'light');
+  await p.addInitScript(() => Object.defineProperty(window, 'localStorage', {
+    get() { throw new DOMException('Blocked','SecurityError'); }
+  }));
+  await p.reload();
+  await p.click('[data-dit-theme-toggle]');
+  assert.equal(await p.getAttribute('html','data-theme'), 'dark');
+  await p.reload();
+  assert.equal(await p.getAttribute('html','data-theme'), 'light');
+});
+
+test('入力中の配色と入力音：クリックで入力位置・選択範囲・中断回数を変えない', async t => {
+  const p = await exercise(t,'ゆっくり、歩こう。',390,true);
+  await p.clock.fastForward(4000);
+  assert.equal(await p.locator('[data-dit-theme-toggle]').count(),1);
+  await p.keyboard.insertText('ゆっくり');
+  const focus = () => p.evaluate(() => document.activeElement?.id);
+  await p.click('[data-dit-theme-toggle]');
+  assert.equal(await focus(),'text-input');
+  await p.keyboard.insertText('，歩こう。');
+  await p.keyboard.press('Tab');
+  await p.keyboard.press('Enter');
+  for (const selector of ['#sound-toggle','#sound-toggle','[data-dit-theme-toggle]']) {
+    await p.click(selector);
+    assert.equal(await focus(),'text-input');
+    assert.equal(await p.locator(input).evaluate(el => el.value.slice(el.selectionStart,el.selectionEnd)), '，');
+  }
+  await p.clock.fastForward(6000);
+  assert.equal(await p.textContent('#mouse-clicks'), '0');
+  await p.keyboard.insertText('、');
+  assert.equal(await p.textContent('#timer'), '10.00');
+  assert.equal(await p.textContent('#error-chars'), '1');
+  assert.equal(await p.textContent('#pause-count'), '1');
+  await p.click('[data-dit-theme-toggle]');
+  assert.ok(await p.isVisible('#score-area'));
 });

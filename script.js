@@ -1070,15 +1070,15 @@ function restart() {
   start(text, { fullText, checkTarget, focusIndex, retry: true });
 }
 
-// ボタンをTab移動の対象にしない環境でも、教材選択・入力・結果の順に操作できる。
+// ボタンをTab移動の対象にしない環境でも、ヘッダーから教材選択・入力・結果へ進める。
 // 先頭のShift+Tabと末尾のTabはブラウザに任せ、外へ移動できるようにする。
-document.querySelector('main').addEventListener('keydown', event => {
+document.body.addEventListener('keydown', event => {
   if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey || event.isComposing ||
       event.defaultPrevented || composing || event.keyCode === 229) return;
-  const controls = [...event.currentTarget.querySelectorAll('button:enabled, select:enabled, textarea:enabled, [tabindex]')]
+  const controls = [...event.currentTarget.querySelectorAll('a[href], button:enabled, select:enabled, textarea:enabled, [tabindex]')]
     .filter(el => (el.tabIndex >= 0 || el === event.target) && el.getClientRects().length);
   const index = controls.indexOf(event.target);
-  if (index < 0) return;
+  if (index < 0 && event.target !== document.body) return;
   const next = controls[index + (event.shiftKey ? -1 : 1)];
   if (next) {
     event.preventDefault();
@@ -1098,8 +1098,8 @@ document.addEventListener('keydown', event => {
   }
 });
 
-// 開始・再試行ボタンのクリックを新しい練習に含めず、キーボード操作も除外。
-document.addEventListener('click', event => {
+// 練習画面内だけを計測する。配色や入力音の設定、キー操作は数えない。
+document.querySelector('main').addEventListener('click', event => {
   if (session && !session.suspended && !session.done && event.detail > 0) byId('mouse-clicks').textContent = ++session.clicks;
 }, true);
 
@@ -1134,33 +1134,21 @@ byId('stats-toggle').addEventListener('click', event => {
   event.currentTarget.textContent = grid.hidden ? '計測値を表示' : '計測値を隠す';
 });
 
-function preference(id, label, icon) {
-  const button = byId(id);
-  button.querySelector('span').textContent = label;
-  button.querySelector('use').setAttribute('href', '#' + icon);
-  button.title = label;
-}
-
-function setTheme(dark) {
-  document.body.dataset.theme = dark ? 'dark' : 'light';
-  preference('dark-mode-toggle', dark ? 'ライト' : 'ダーク', dark ? 'sun' : 'moon');
-}
-let dark = matchMedia('(prefers-color-scheme: dark)').matches;
-try {
-  const saved = localStorage.getItem('theme');
-  if (saved) dark = saved === 'dark';
-} catch { /* 保存できないときは端末設定を使う */ }
-setTheme(dark);
-byId('dark-mode-toggle').addEventListener('click', () => {
-  setTheme(document.body.dataset.theme !== 'dark');
-  try { localStorage.setItem('theme', document.body.dataset.theme); } catch { /* この画面だけに適用 */ }
+// 設定のクリックで入力欄を離れると、変換・訂正と計測が中断される。
+// キーボードで意図的にフォーカスを移したときは通常どおり一時停止する。
+document.querySelector('.preferences').addEventListener('mousedown', event => {
+  if (event.button === 0 && document.activeElement === field && event.target.closest('button')) {
+    event.preventDefault();
+  }
 });
 
 byId('sound-toggle').addEventListener('click', event => {
   const button = event.currentTarget;
   const enabled = button.getAttribute('aria-pressed') !== 'true';
   button.setAttribute('aria-pressed', String(enabled));
-  preference('sound-toggle', enabled ? '入力音 オン' : '入力音 オフ', enabled ? 'sound' : 'mute');
+  button.title = enabled ? '入力音 オン' : '入力音 オフ';
+  button.querySelector('span').textContent = button.title;
+  button.querySelector('use').setAttribute('href', enabled ? '#sound' : '#mute');
 });
 
 function playTone(wrong) {
