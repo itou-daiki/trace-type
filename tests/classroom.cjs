@@ -948,3 +948,81 @@ test('長文の結果から直した位置を開き、再挑戦では印を消�
   assert.equal(await repairs.count(), 0);
   assert.ok(await p.isHidden('#repair-label'));
 });
+
+test('続けて訂正：途中を直したら末尾の誤字をBackspace一回で消せる', async t => {
+  const line = '朝の空は、青く澄んだ。\nちょっと歩こう。';
+  const p = await exercise(t, line, 390, true);
+  await p.clock.fastForward(18000);
+  await p.keyboard.insertText(line.replace('空', '雲').replace(/。$/, '．'));
+  await correct(p, '空');
+  assert.equal(await p.textContent('#typing-container [aria-current]'), '。');
+  await p.keyboard.press('Backspace');
+  assert.equal(await p.inputValue(input), line.slice(0, -1));
+  await p.clock.fastForward(2000);
+  await p.keyboard.insertText('。');
+  assert.equal(await p.textContent('#timer'), '20.00');
+  assert.equal(await p.textContent('#pause-count'), '1');
+  assert.equal(await p.textContent('#error-chars'), '2');
+});
+
+test('続けて訂正：離れた行の抜けと余分な字に移り、後ろの文を残す', async t => {
+  const gap = '𠮷野の森で。\n'.repeat(22);
+  const line = '朝。\n' + gap + 'ゆっくり、歩こう。\n春の空。';
+  const p = await exercise(t, line, 320);
+  const field = p.locator(input);
+  const range = () => field.evaluate(el => [el.selectionStart, el.selectionEnd]);
+  await p.keyboard.insertText(line.replace('朝', '昼').replace('っ', '').replace('歩', '※歩'));
+  await correct(p, '朝');
+  const missing = line.indexOf('っ');
+  assert.deepEqual(await range(), [missing, missing]);
+  assert.ok(await field.evaluate(el => el.scrollTop > 0));
+  await p.keyboard.insertText('っ');
+  assert.deepEqual(await range(), [line.indexOf('歩'), line.indexOf('歩') + 1]);
+  await p.keyboard.press('Backspace');
+  assert.equal(await p.inputValue(input), line);
+  assert.equal(await p.textContent('#error-chars'), '3');
+});
+
+test('続けて訂正：変換中は訂正先を変えず、確定後に次の誤字を選ぶ', {skip: engine !== chromium}, async t => {
+  const p = await exercise(t, '雨の後、虹が出た。', 390);
+  await p.keyboard.insertText('飴の後、虫が出た。');
+  await p.keyboard.press('Tab');
+  await p.keyboard.press('Enter');
+  const client = await p.context().newCDPSession(p);
+  await client.send('Input.imeSetComposition', {text:'あめ', selectionStart:2, selectionEnd:2});
+  assert.ok(await p.isVisible('#ime-indicator'));
+  const target = '#typing-container [aria-current]';
+  assert.equal(await p.textContent(target), '雨');
+  await client.send('Input.insertText', {text:'雨'});
+  await p.locator(target).filter({hasText:'虹'}).waitFor();
+  assert.equal(await p.locator(input).evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), '虫');
+  await p.keyboard.insertText('虹');
+  assert.equal(await p.textContent('#error-chars'), '2');
+  assert.equal(await p.textContent('#pause-count'), '1');
+});
+
+test('全文の比較：部分練習後にも元の回数・字数と記録を読み返せる', async t => {
+  const line = '木の下で、休もう。\n風が吹く。';
+  const p = await exercise(t, line, 390, true);
+  const rows = p.locator('#recent tbody tr');
+  for (const round of [1, 2]) {
+    await p.clock.fastForward(round === 1 ? 20000 : 15000);
+    await p.keyboard.insertText(line.replace('木', '本'));
+    await correct(p, '木');
+    assert.match(await p.innerText('#score-title'), new RegExp('全文.*' + round + '回目'));
+    await p.click('#practice-part');
+    await p.clock.fastForward(3000);
+    await p.keyboard.insertText('木の下で、休もう。');
+    assert.match(await p.innerText('#score-title'), /部分練習/);
+    assert.equal(await p.locator('[data-delta]').count(), 0);
+    assert.ok(await p.isVisible('#recent'));
+    assert.match(await p.innerText('#history-title'), /全文の記録/);
+    assert.equal(await p.innerText('#history-range'), line.length + '字・直近' + round + '回');
+    assert.equal(await rows.count(), round);
+    assert.equal(await rows.last().locator('td').first().innerText(), round === 1 ? '45' : '60');
+    if (round === 1) await p.click('#retry-btn');
+  }
+  const [download] = await Promise.all([p.waitForEvent('download'), p.click('#save-practice')]);
+  assert.deepEqual(readFileSync(await download.path(), 'utf8').trim().split(/\r?\n/).slice(1),
+    ['1,20.00,15,1,45,93.75,1', '2,15.00,15,1,60,93.75,1']);
+});
